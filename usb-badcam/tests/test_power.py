@@ -80,7 +80,7 @@ def test_vendor_channel_map_and_scales():
      ("not attached", False), ("default", False), ("powered", False), ("addressed", False)],
 )
 def test_car_present_follows_usb_link_states(state, present):
-    mon, plat, _ = make(volts=(0.0, 3.0, 0.0, 0.0))  # Vin 0 V must not matter
+    mon, plat, _ = make(volts=(5.0, 3.0, 0.0, 0.0))  # car power present: the USB link decides
     plat.udc_state = lambda: state
     assert mon.car_power() is present
 
@@ -119,4 +119,75 @@ def test_driver_none():
     mon, plat, dev = make(lambda c: setattr(c.ups, "driver", "none"))
     assert mon.battery_v() is None and mon.vin_v() is None
     assert mon.probe() is None
+    assert mon.car_power() is True
+
+
+def _vin(dev, v):
+    dev.volts = (v, dev.volts[1], dev.volts[2], dev.volts[3])
+
+
+def test_stale_udc_with_low_vin_means_car_gone(caplog):
+    import logging
+
+    mon, plat, dev = make(volts=(5.06, 4.25, 5.0, 2.6))
+    assert mon.car_power() is True
+    _vin(dev, 0.01)  # car cut USB power; dwc2 still reports "configured"
+    assert plat.udc_state() == "configured"
+    with caplog.at_level(logging.INFO):
+        assert mon.car_power() is True  # debounce: not yet
+        plat.t += 13
+        assert mon.car_power() is False
+    assert any("car power lost" in r.message and "while UDC reports configured" in r.message for r in caplog.records)
+    _vin(dev, 3.43)  # residual voltage on an unpowered port stays below car_vin_min
+    plat.t += 100
+    assert mon.car_power() is False
+
+
+def test_vin_flapping_is_debounced():
+    mon, plat, dev = make(volts=(5.0, 4.0, 5.0, 2.6))
+    assert mon.car_power() is True
+    for _ in range(10):  # dips shorter than the debounce never register
+        _vin(dev, 0.0)
+        plat.t += 5
+        assert mon.car_power() is True
+        _vin(dev, 5.0)
+        plat.t += 5
+        assert mon.car_power() is True
+    _vin(dev, 0.0)
+    for _ in range(4):  # 0 V sustained past the debounce
+        plat.t += 5
+        mon.car_power()
+    assert mon.car_power() is False
+    _vin(dev, 5.0)  # return is debounced as well
+    assert mon.car_power() is False
+    plat.t += 5
+    assert mon.car_power() is False
+    plat.t += 8
+    assert mon.car_power() is True
+
+
+def test_gadget_unbound_uses_vin_only():
+    mon, plat, dev = make(volts=(0.0, 4.0, 0.0, 0.0))
+    plat.gadget = False  # detached work: the UDC state is meaningless
+    mon.car_power()
+    plat.t += 13
+    assert mon.car_power() is False
+    _vin(dev, 5.0)
+    mon.car_power()
+    plat.t += 13
+    assert mon.car_power() is True  # car back detected while unbound
+
+
+def test_no_adc_falls_back_to_udc_only():
+    mon, plat, _ = make(fail=True, udc_attached=True)
+    assert mon.car_power() is True
+    plat.t += 1000
+    assert mon.car_power() is True  # stale UDC, no Vin to say otherwise: old behaviour
+    mon2, plat2, _ = make(lambda c: setattr(c.ups, "driver", "none"), udc_attached=False)
+    assert mon2.car_power() is False
+
+
+def test_source_udc_ignores_vin():
+    mon, plat, _ = make(lambda c: setattr(c.power, "source", "udc"), volts=(0.0, 3.0, 0.0, 0.0))
+    plat.t += 1000
     assert mon.car_power() is True

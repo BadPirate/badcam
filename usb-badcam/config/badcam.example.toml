@@ -28,7 +28,11 @@ fsck_every_days = 30
 settle_s = 120           # live mode: files must be unchanged this long
 
 [power]
-source = "auto"             # auto = car present when the USB link is up (configured/suspended); ups = by Vin
+source = "auto"             # auto = car present when the USB link is up AND Vin >= car_vin_min (no readable UPS: link only); udc = link only; ups = by Vin
+car_vin_min = 4.5           # Vin (AIN0) below this = car USB power gone, even if the UDC still says "configured" (dwc2 cannot sense VBUS loss)
+car_vin_debounce_s = 12     # Vin must stay on one side of car_vin_min this long, both ways
+shutdown_vbatt = 3.5        # on battery (no car power) below this vbatt: clean poweroff in ANY state, standby included; 0 = off
+shutdown_debounce_s = 30    # vbatt must stay below shutdown_vbatt this long
 debounce_s = 20             # car power must be gone this long before detaching
 on_battery_idle = "standby" # standby | poweroff  (after work is done on battery)
 max_battery_min = 45        # cap on battery-powered work per power loss

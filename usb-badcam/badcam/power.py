@@ -1,4 +1,4 @@
-"""Power sensing: car presence from the USB link, battery and Vin from the UPS ADC.
+"""Power sensing: car presence = USB link AND car power (Vin) when the UPS is readable; battery from the ADC.
 
 The Pi-UpTime UPS 2.0 has a TLA2024 (ADS1015-compatible) at I2C 0x48 (jumper dependent).
 Bench-confirmed map: AIN0 = Vin, AIN1 = battery (+0.2 V), AIN2 = Vout, AIN3 = NTC.
@@ -93,7 +93,12 @@ def ntc_temp_c(volts: float) -> float:
 
 
 class PowerMonitor:
-    """"Car present" = the USB link (gadget UDC state). The UPS ADC gives battery and Vin telemetry."""
+    """"Car present" = the USB link (gadget UDC state) AND car power (Vin >= power.car_vin_min, debounced).
+
+    The Pi Zero's dwc2 cannot sense VBUS loss, so after the car cuts USB power the UDC keeps reading
+    "configured". Vin (UPS input, AIN0) is the truth for power. With no readable ADC the USB link alone decides.
+    While the gadget is unbound the UDC state means nothing, so Vin alone decides (when readable).
+    """
 
     def __init__(
         self,
@@ -106,6 +111,8 @@ class PowerMonitor:
         self.opener = opener or (lambda u: LinuxI2C(u.bus, u.address))
         self._adc: Ads1015 | None = None
         self._last_err_log = -1e9
+        self._vin_ok: bool | None = None
+        self._vin_pending: tuple[bool, float] | None = None
 
     def _adc_or_none(self) -> Ads1015 | None:
         if self.cfg.ups.driver == "none":
@@ -165,16 +172,51 @@ class PowerMonitor:
             "temp_c": r(self.temp_c(), 1),
         }
 
+    def _vin_power_ok(self, vin: float, state: str) -> bool:
+        """Debounced Vin >= power.car_vin_min, both directions; logs each change."""
+        pw = self.cfg.power
+        now = self.platform.now()
+        raw = vin >= pw.car_vin_min
+        if self._vin_ok is None:
+            self._vin_ok = raw
+            if not raw:
+                log.get().info("car power absent at start (vin %.2f V, UDC %s)", vin, state)
+            return raw
+        if raw == self._vin_ok:
+            self._vin_pending = None
+            return raw
+        if self._vin_pending is None or self._vin_pending[0] != raw:
+            self._vin_pending = (raw, now)
+        if now - self._vin_pending[1] >= pw.car_vin_debounce_s:
+            self._vin_ok = raw
+            self._vin_pending = None
+            if raw:
+                log.get().info("car power restored (vin %.2f V, UDC %s)", vin, state)
+            elif state in ABSENT_STATES:
+                log.get().info("car power lost (vin %.2f V, UDC %s)", vin, state)
+            else:
+                log.get().warning(
+                    "car power lost (vin %.2f V) while UDC reports %s: treating as detached", vin, state
+                )
+        return self._vin_ok
+
     def car_power(self) -> bool:
-        if self.cfg.power.source == "ups":
+        src = self.cfg.power.source
+        if src == "ups":
             vin = self.vin_v()
             if vin is not None:
                 return vin >= self.cfg.ups.vin_present_v
             self._warn("Vin unreadable, using the USB link")
         state = self.platform.udc_state()
-        if state in ABSENT_STATES:
-            return False
-        return True  # configured, suspended, or unknown (never detach on a read error)
+        udc_present = state not in ABSENT_STATES  # configured, suspended, or unknown (never detach on a read error)
+        if src == "auto":
+            vin = self.vin_v()
+            if vin is not None:
+                power_ok = self._vin_power_ok(vin, state)
+                if not self.platform.gadget_is_up():
+                    return power_ok  # unbound: the UDC state says nothing, Vin shows the car coming back
+                return udc_present and power_ok
+        return udc_present
 
     def probe(self) -> list[float] | None:
         adc = self._adc_or_none()

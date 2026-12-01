@@ -510,3 +510,67 @@ def test_periodic_and_start_status_lines(env):
             assert key in s[0]
         env.daemon.startup()  # a later start shows the previous status
         assert any("previous run's last status" in line for line in cap.lines)
+
+
+def test_stale_udc_low_vin_goes_detached_then_standby_then_back(env):
+    """Real PowerMonitor on a fake ADC: UDC says configured, Vin is gone."""
+    from badcam.power import PowerMonitor
+    from tests.test_power import FakeAds
+
+    dev = FakeAds((5.06, 4.05, 5.0, 2.6))
+    mon = PowerMonitor(env.cfg, env.p, opener=lambda u: dev)
+    env.daemon.power = mon
+    env.cfg.live.enabled = False
+    env.build(events=1, minutes=1)
+    env.daemon.startup()
+    env.daemon.step()
+    assert env.daemon.state == RECORDING
+    dev.volts = (0.01, 4.05, 0.0, 2.6)
+    assert env.p.udc_state() == "configured"
+    drive(env, until=lambda: env.daemon.state != RECORDING)
+    assert env.daemon.state == DETACHED_WORK
+    env.daemon.step()  # upload + delete, gadget unbound for it and rebound after
+    assert env.daemon.state == ON_BATTERY_IDLE and env.files_left() == []
+    assert env.p.rw_while_gadget_up == 0 and env.p.gadget
+    assert env.p.poweroffs == 0
+    dev.volts = (5.06, 4.05, 5.0, 2.6)  # car power returns
+    drive(env, steps=50, until=lambda: env.daemon.state == RECORDING)
+    assert env.daemon.state == RECORDING
+
+
+def test_low_battery_shutdown_in_standby_and_recording(env):
+    env.cfg.power.shutdown_debounce_s = 30
+    env.daemon.startup()
+    env.daemon.set_state(ON_BATTERY_IDLE)
+    env.power.car = False
+    env.power.vbat = 3.45  # above vbat_low_v (3.4) but below shutdown_vbatt (3.5)
+    env.daemon.step()
+    assert env.p.poweroffs == 0  # debounce
+    env.p.t += 31
+    env.daemon.step()
+    assert env.p.poweroffs == 1 and env.daemon.stopped
+
+
+def test_low_battery_shutdown_debounce_resets_and_needs_no_car(env):
+    env.daemon.startup()
+    env.power.car = False
+    env.power.vbat = 3.45
+    env.daemon.step()
+    env.p.t += 20
+    env.power.vbat = 3.9  # sag recovered
+    env.daemon.step()
+    env.power.vbat = 3.45
+    env.p.t += 20
+    env.daemon.step()
+    assert env.p.poweroffs == 0
+    env.power.car = True  # car power present: never shut down for vbatt
+    env.p.t += 100
+    env.daemon.step()
+    assert env.p.poweroffs == 0
+    env.cfg.power.shutdown_vbatt = 0
+    env.power.car = False
+    env.p.t += 100
+    env.daemon.step()
+    env.p.t += 100
+    env.daemon.step()
+    assert env.p.poweroffs == 0  # disabled

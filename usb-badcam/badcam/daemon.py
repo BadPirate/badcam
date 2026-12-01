@@ -53,6 +53,7 @@ class Daemon:
         self.state = RECORDING
         self.stability = StabilityTracker(cfg.storage.settle_s)
         self.lost_since: float | None = None
+        self._low_since: float | None = None
         self.last_live = -1e12
         self.backoff_until = 0.0
         self.pending_files = 0
@@ -147,6 +148,32 @@ class Daemon:
         if self.last_cycle_log:
             log.RING.dump(self.last_cycle_log)
 
+    def low_battery_shutdown_due(self, car: bool | None = None) -> bool:
+        """On battery (no car power) with vbatt under power.shutdown_vbatt for shutdown_debounce_s. Any state."""
+        thr = self.cfg.power.shutdown_vbatt
+        v = self.power.battery_v()
+        if car is None:
+            car = self.power.car_power()
+        if thr <= 0 or car or v is None or v >= thr:
+            self._low_since = None
+            return False
+        now = self.p.now()
+        if self._low_since is None:
+            self._low_since = now
+        return now - self._low_since >= self.cfg.power.shutdown_debounce_s
+
+    def low_battery_shutdown(self) -> None:
+        v = self.power.battery_v()
+        log.get().error(
+            "low battery on battery power (vbatt %s V < %.2f V for %ss, no car power): clean shutdown",
+            "?" if v is None else f"{v:.2f}", self.cfg.power.shutdown_vbatt, self.cfg.power.shutdown_debounce_s,
+        )
+        self._status_line("low-battery")
+        if self.p.is_mounted():
+            self.p.unmount()
+        self.p.poweroff()
+        self.stopped = True
+
     def critical_shutdown(self) -> None:
         log.get().error("battery critical: shutting down")
         if self.p.is_mounted():
@@ -240,6 +267,9 @@ class Daemon:
         if not car and self.battery_critical():
             self.critical_shutdown()
             return
+        if self.low_battery_shutdown_due(car):
+            self.low_battery_shutdown()
+            return
         if self.state == RECORDING:
             self._step_recording(car)
         elif self.state == DETACHED_WORK:
@@ -322,7 +352,7 @@ class Daemon:
         else:
             self.set_state(ON_BATTERY_IDLE)
             self.last_idle_attempt = self.p.now()
-            if self.battery_low() or self.cfg.power.on_battery_idle == "poweroff":
+            if self.battery_low() or self.low_battery_shutdown_due(False) or self.cfg.power.on_battery_idle == "poweroff":
                 log.get().info("work done on battery (or battery low): powering off")
                 self.p.poweroff()
                 self.stopped = True
@@ -437,7 +467,7 @@ class Daemon:
         def stop_check() -> str | None:
             if not brief and self.power.car_power():
                 return "car_back"
-            if not brief and self.battery_low():
+            if not brief and (self.battery_low() or self.low_battery_shutdown_due(False)):
                 return "low_battery"
             if self.p.now() > deadline:
                 return "cap"

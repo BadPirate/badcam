@@ -50,6 +50,10 @@ class PowerCfg:
     wifi_wait_s: int = 90
     idle_retry_min: int = 30
     standby_wifi: str = "on"  # on | off: Wi-Fi in standby on battery (off saves power; test in the car first)
+    car_vin_min: float = 4.5  # auto mode: Vin (AIN0) below this = car power gone, even if the UDC says configured
+    car_vin_debounce_s: int = 12  # Vin must stay on one side of car_vin_min this long (both directions)
+    shutdown_vbatt: float = 3.5  # on battery (no car power) below this for shutdown_debounce_s: clean poweroff, any state; 0 = off
+    shutdown_debounce_s: int = 30
 
 
 @dataclass
@@ -192,6 +196,10 @@ def validate(cfg: Config) -> list[str]:
         p.append("power.on_battery_idle must be standby or poweroff")
     if pw.debounce_s < 0 or pw.max_battery_min < 1 or pw.wifi_wait_s < 0:
         p.append("power.debounce_s, max_battery_min and wifi_wait_s must be sensible (>= 0, >= 1, >= 0)")
+    if pw.car_vin_min <= 0 or pw.car_vin_min > 5.5:
+        p.append("power.car_vin_min must be between 0 and 5.5 V")
+    if pw.car_vin_debounce_s < 0 or pw.shutdown_debounce_s < 0:
+        p.append("power.car_vin_debounce_s and shutdown_debounce_s must be >= 0")
     u = cfg.ups
     if u.driver not in ("ads1015", "none"):
         p.append("ups.driver must be ads1015 or none")
@@ -204,6 +212,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("ups.vbat_critical_v must be lower than ups.vbat_low_v")
     if u.vin_scale <= 0 or u.vbat_scale <= 0 or u.vout_scale <= 0:
         p.append("ups scales must be positive")
+    if pw.shutdown_vbatt != 0 and not u.vbat_critical_v <= pw.shutdown_vbatt <= 4.2:
+        p.append("power.shutdown_vbatt must be 0 (off) or between ups.vbat_critical_v and 4.2 V")
     if pw.standby_wifi not in ("on", "off"):
         p.append("power.standby_wifi must be on or off")
     if pw.source == "ups" and u.driver == "none":
