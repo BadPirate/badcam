@@ -35,7 +35,7 @@ Checks: `pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm b
 | `OWNER_PASSWORD`                                                  | required    | the one viewer password, at least 12 characters                                |
 | `SESSION_SECRET`                                                  | required    | signs the session cookie, at least 32 characters (`openssl rand -base64 48`)   |
 | `DATA_DIR`                                                        | `/data`     | clips live here (one volume)                                                   |
-| `RETAIN_SENTRY_DAYS` / `RETAIN_SAVED_DAYS` / `RETAIN_RECENT_DAYS` | 30 / 90 / 7 | delete an event this long after it started; 0 keeps forever                    |
+| `RETAIN_SENTRY_DAYS` / `RETAIN_SAVED_DAYS` / `RETAIN_RECENT_DAYS` | 90 / 0 / 7  | delete an event this long after it started; 0 keeps forever                    |
 | `RETAIN_ORIGINALS_DAYS`                                           | 14          | delete the original clips this long after a successful stitch; 0 keeps them    |
 | `MIN_FREE_GB`                                                     | 5           | the disk guard frees space below this; uploads get 507 below 1 GiB             |
 | `STITCH_FPS` / `STITCH_CRF`                                       | 24 / 26     | output frame rate and quality                                                  |
