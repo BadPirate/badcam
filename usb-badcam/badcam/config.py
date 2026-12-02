@@ -54,6 +54,9 @@ class PowerCfg:
     car_vin_debounce_s: int = 12  # Vin must stay on one side of car_vin_min this long (both directions)
     shutdown_vbatt: float = 3.5  # on battery (no car power) below this for shutdown_debounce_s: clean poweroff, any state; 0 = off
     shutdown_debounce_s: int = 30
+    stale_link_idle_min: int = 15  # UDC configured + no host write for this long + Vin low/unreadable = car gone; 0 = off
+    shutdown_grace_s: int = 180  # no low-battery shutdown until the daemon has run this long
+    vbatt_floor: float = 2.8  # vbatt below this (or above 4.5) = battery absent / ADC fault: ignored, warned once
 
 
 @dataclass
@@ -198,8 +201,12 @@ def validate(cfg: Config) -> list[str]:
         p.append("power.debounce_s, max_battery_min and wifi_wait_s must be sensible (>= 0, >= 1, >= 0)")
     if pw.car_vin_min <= 0 or pw.car_vin_min > 5.5:
         p.append("power.car_vin_min must be between 0 and 5.5 V")
-    if pw.car_vin_debounce_s < 0 or pw.shutdown_debounce_s < 0:
-        p.append("power.car_vin_debounce_s and shutdown_debounce_s must be >= 0")
+    if pw.car_vin_debounce_s < 0 or pw.shutdown_debounce_s < 0 or pw.shutdown_grace_s < 0:
+        p.append("power.car_vin_debounce_s, shutdown_debounce_s and shutdown_grace_s must be >= 0")
+    if pw.stale_link_idle_min < 0:
+        p.append("power.stale_link_idle_min must be >= 0 (0 = off)")
+    if not 0 <= pw.vbatt_floor < 4.5:
+        p.append("power.vbatt_floor must be between 0 and 4.5 V")
     u = cfg.ups
     if u.driver not in ("ads1015", "none"):
         p.append("ups.driver must be ads1015 or none")
@@ -212,6 +219,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("ups.vbat_critical_v must be lower than ups.vbat_low_v")
     if u.vin_scale <= 0 or u.vbat_scale <= 0 or u.vout_scale <= 0:
         p.append("ups scales must be positive")
+    if pw.shutdown_vbatt != 0 and pw.vbatt_floor >= pw.shutdown_vbatt:
+        p.append("power.vbatt_floor must be below power.shutdown_vbatt")
     if pw.shutdown_vbatt != 0 and not u.vbat_critical_v <= pw.shutdown_vbatt <= 4.2:
         p.append("power.shutdown_vbatt must be 0 (off) or between ups.vbat_critical_v and 4.2 V")
     if pw.standby_wifi not in ("on", "off"):

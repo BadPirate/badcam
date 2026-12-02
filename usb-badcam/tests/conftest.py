@@ -30,6 +30,7 @@ class Env:
         self.cfg.server.chunk_mb = 1
         self.cfg.wifi = [WifiCfg(ssid="HomeNet", psk="secretsecret"), WifiCfg(ssid="Guest", psk="secretsecret", upload=False)]
         self.cfg.storage.settle_s = 0
+        self.cfg.power.shutdown_grace_s = 0  # tests that exercise the grace set it explicitly
         self.cfg.power.wifi_wait_s = 4
         self.p = FakePlatform(self.root)
         self.power = FakePower(car=False)

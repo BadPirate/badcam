@@ -1,6 +1,6 @@
 # Bench test (Pi + UPS, before it goes in the car)
 
-**Confirmed on the bench (2026-11-22):** ADC at 0x48; AIN0 = Vin, AIN1 = battery (+0.2 V), AIN2 = Vout, AIN3 = NTC (TempC = (4.236 - V) / 0.0408), +/-6.144 V range. "Car present" is the USB link (`configured`/`suspended`) AND Vin >= `power.car_vin_min` (4.5 V): dwc2 cannot sense VBUS loss, so the link alone stays `configured` after the car cuts power (field bug 2026-11-25). Wiring: power into the shield's own USB-C, Pi "PWR" port empty, power-blocking data cable from the car to the Pi "USB" port. B1 and B3 below are therefore already done; B2 should follow this wiring.
+**Confirmed on the bench (2026-11-22):** ADC at 0x48; AIN0 = Vin, AIN1 = battery (+0.2 V), AIN2 = Vout, AIN3 = NTC (TempC = (4.236 - V) / 0.0408), +/-6.144 V range. "Car present" is the USB link (`configured`/`suspended`) plus a stale-link detector (configured AND no host write to `cam.img` for `power.stale_link_idle_min` AND Vin below `power.car_vin_min` or unreadable): dwc2 cannot sense VBUS loss, so the link alone stays `configured` after the car cuts power (field bug 2026-11-25). Vin is a hint only. Wiring: power into the shield's own USB-C, Pi "PWR" port empty, power-blocking data cable from the car to the Pi "USB" port. B1 and B3 below are therefore already done; B2 should follow this wiring.
 
 Run these in order on a desk with a laptop as the USB host. Commands run on the Pi unless stated. Tick each one; note results at the bottom, they decide config values.
 

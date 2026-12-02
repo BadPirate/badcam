@@ -66,3 +66,17 @@ def test_new_power_keys_defaults_and_validation():
     _, problems = config.parse({**GOOD, "power": {"car_vin_min": 0, "shutdown_vbatt": 2.0, "shutdown_debounce_s": -1}})
     text = "\n".join(problems)
     assert "car_vin_min" in text and "shutdown_vbatt" in text and "debounce_s" in text
+
+
+def test_stale_grace_floor_keys():
+    cfg, problems = config.parse(GOOD)
+    assert problems == []
+    pw = cfg.power
+    assert (pw.stale_link_idle_min, pw.shutdown_grace_s, pw.vbatt_floor) == (15, 180, 2.8)
+    cfg, problems = config.parse({**GOOD, "power": {"stale_link_idle_min": 0, "shutdown_grace_s": 0, "vbatt_floor": 3.0}})
+    assert problems == [] and cfg.power.stale_link_idle_min == 0
+    _, problems = config.parse({**GOOD, "power": {"stale_link_idle_min": -1, "shutdown_grace_s": -5, "vbatt_floor": 4.6}})
+    text = "\n".join(problems)
+    assert "stale_link_idle_min" in text and "shutdown_grace_s" in text and "vbatt_floor" in text
+    _, problems = config.parse({**GOOD, "power": {"vbatt_floor": 3.6}})
+    assert any("vbatt_floor must be below" in x for x in problems)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import statistics
+from collections import deque
 from pathlib import Path
 from typing import Callable
 
@@ -26,6 +28,7 @@ UPS_ABSENT_V = 3.8
 UPS_DEBOUNCE_S = 5
 IDLE_POLL_S = 2  # standby: notice the host coming back within seconds
 BRIEF_MAX_S = 300
+VBATT_MAX = 4.5  # above this the reading is implausible for one Li-ion cell (+0.2 V offset included)
 
 ClientFactory = Callable[[Config], ApiClient]
 
@@ -53,7 +56,10 @@ class Daemon:
         self.state = RECORDING
         self.stability = StabilityTracker(cfg.storage.settle_s)
         self.lost_since: float | None = None
-        self._low_since: float | None = None
+        self._low_samples: deque[tuple[float, float]] = deque()
+        self._low_start: float | None = None
+        self._vbatt_warned = False
+        self._t0 = platform.now()
         self.last_live = -1e12
         self.backoff_until = 0.0
         self.pending_files = 0
@@ -131,13 +137,32 @@ class Daemon:
         c.close()
         return None
 
-    def battery_low(self) -> bool:
+    def _vbatt(self) -> float | None:
+        """vbatt if plausible (power.vbatt_floor .. 4.5 V), else None: no battery or an ADC fault, WARN once."""
         v = self.power.battery_v()
+        if v is None:
+            return None
+        if v < self.cfg.power.vbatt_floor or v > VBATT_MAX:
+            if not self._vbatt_warned:
+                self._vbatt_warned = True
+                log.get().warning(
+                    "vbatt %.2f V is implausible (valid %.1f-%.1f V): battery absent or ADC fault, ignoring it for "
+                    "all battery rules", v, self.cfg.power.vbatt_floor, VBATT_MAX,
+                )
+            return None
+        self._vbatt_warned = False
+        return v
+
+    def _grace_over(self) -> bool:
+        return self.p.now() - self._t0 >= self.cfg.power.shutdown_grace_s
+
+    def battery_low(self) -> bool:
+        v = self._vbatt()
         return v is not None and v < self.cfg.ups.vbat_low_v
 
     def battery_critical(self) -> bool:
-        v = self.power.battery_v()
-        if v is None or v >= self.cfg.ups.vbat_critical_v:
+        v = self._vbatt()
+        if v is None or v >= self.cfg.ups.vbat_critical_v or not self._grace_over():
             return False
         vin = getattr(self.power, "vin_v", lambda: None)()
         if vin is not None and vin > self.cfg.ups.vin_present_v:
@@ -149,21 +174,30 @@ class Daemon:
             log.RING.dump(self.last_cycle_log)
 
     def low_battery_shutdown_due(self, car: bool | None = None) -> bool:
-        """On battery (no car power) with vbatt under power.shutdown_vbatt for shutdown_debounce_s. Any state."""
+        """Clean-shutdown rule: grace over, plausible vbatt, car absent (stale rule included), median of the
+        samples of the last shutdown_debounce_s below shutdown_vbatt, and that window fully covered."""
         thr = self.cfg.power.shutdown_vbatt
-        v = self.power.battery_v()
         if car is None:
             car = self.power.car_power()
-        if thr <= 0 or car or v is None or v >= thr:
-            self._low_since = None
+        v = self._vbatt() if thr > 0 and not car else None
+        if v is None or not self._grace_over():
+            self._low_samples.clear()
+            self._low_start = None
             return False
         now = self.p.now()
-        if self._low_since is None:
-            self._low_since = now
-        return now - self._low_since >= self.cfg.power.shutdown_debounce_s
+        win = self.cfg.power.shutdown_debounce_s
+        self._low_samples.append((now, v))
+        while self._low_samples and self._low_samples[0][0] < now - win:
+            self._low_samples.popleft()
+        if statistics.median(x for _, x in self._low_samples) >= thr:
+            self._low_start = None
+            return False
+        if self._low_start is None:
+            self._low_start = now
+        return now - self._low_start >= win
 
     def low_battery_shutdown(self) -> None:
-        v = self.power.battery_v()
+        v = self._vbatt()
         log.get().error(
             "low battery on battery power (vbatt %s V < %.2f V for %ss, no car power): clean shutdown",
             "?" if v is None else f"{v:.2f}", self.cfg.power.shutdown_vbatt, self.cfg.power.shutdown_debounce_s,
@@ -352,7 +386,7 @@ class Daemon:
         else:
             self.set_state(ON_BATTERY_IDLE)
             self.last_idle_attempt = self.p.now()
-            if self.battery_low() or self.low_battery_shutdown_due(False) or self.cfg.power.on_battery_idle == "poweroff":
+            if (self._grace_over() and self.battery_low()) or self.low_battery_shutdown_due(False) or self.cfg.power.on_battery_idle == "poweroff":
                 log.get().info("work done on battery (or battery low): powering off")
                 self.p.poweroff()
                 self.stopped = True
