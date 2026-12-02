@@ -1,4 +1,4 @@
-"""Power sensing: car presence from the USB link, battery and Vin from the UPS ADC.
+"""Power sensing: car presence = USB link (UDC), plus a stale-link detector; Vin is a hint only; battery from the ADC.
 
 The Pi-UpTime UPS 2.0 has a TLA2024 (ADS1015-compatible) at I2C 0x48 (jumper dependent).
 Bench-confirmed map: AIN0 = Vin, AIN1 = battery (+0.2 V), AIN2 = Vout, AIN3 = NTC.
@@ -93,7 +93,17 @@ def ntc_temp_c(volts: float) -> float:
 
 
 class PowerMonitor:
-    """"Car present" = the USB link (gadget UDC state). The UPS ADC gives battery and Vin telemetry."""
+    """"Car present" is decided by the USB link (UDC state) first; Vin is only a hint.
+
+    The Pi Zero's dwc2 cannot sense VBUS loss, so after the car cuts USB power the UDC keeps reading
+    "configured" for days. Vin (UPS input, AIN0) is NOT a reliable car signal either: it comes from a separate
+    12 V adapter and can read 0 V or a flat ~3.4 V while the car is happily writing. So the only way to call a
+    "configured" link dead is the stale-link rule: UDC configured AND no host write to the LUN's backing image for
+    power.stale_link_idle_min AND (Vin below car_vin_min OR Vin unreadable). Recent host I/O always wins.
+    Host I/O signal: mtime of the backing image (Platform.image_idle_s): f_mass_storage writes through the
+    backing file, so every host write moves its mtime. Vin never detaches on its own; while the gadget is
+    unbound after a stale detach it only speeds up re-attach detection.
+    """
 
     def __init__(
         self,
@@ -106,6 +116,9 @@ class PowerMonitor:
         self.opener = opener or (lambda u: LinuxI2C(u.bus, u.address))
         self._adc: Ads1015 | None = None
         self._last_err_log = -1e9
+        self._vin_ok: bool | None = None
+        self._vin_pending: tuple[bool, float] | None = None
+        self._stale = False  # the link was declared stale and has not recovered yet
 
     def _adc_or_none(self) -> Ads1015 | None:
         if self.cfg.ups.driver == "none":
@@ -165,16 +178,74 @@ class PowerMonitor:
             "temp_c": r(self.temp_c(), 1),
         }
 
+    def _vin_power_ok(self, vin: float, state: str) -> bool:
+        """Debounced Vin >= power.car_vin_min, both directions; logs each change."""
+        pw = self.cfg.power
+        now = self.platform.now()
+        raw = vin >= pw.car_vin_min
+        if self._vin_ok is None:
+            self._vin_ok = raw
+            if not raw:
+                log.get().info("car power absent at start (vin %.2f V, UDC %s)", vin, state)
+            return raw
+        if raw == self._vin_ok:
+            self._vin_pending = None
+            return raw
+        if self._vin_pending is None or self._vin_pending[0] != raw:
+            self._vin_pending = (raw, now)
+        if now - self._vin_pending[1] >= pw.car_vin_debounce_s:
+            self._vin_ok = raw
+            self._vin_pending = None
+            if raw:
+                log.get().info("car power restored (vin %.2f V, UDC %s)", vin, state)
+            elif state in ABSENT_STATES:
+                log.get().info("car power lost (vin %.2f V, UDC %s)", vin, state)
+            else:
+                log.get().info("vin below car_vin_min (%.2f V, UDC %s): hint only, I/O decides", vin, state)
+        return self._vin_ok
+
+    def _link_stale(self, power_ok: bool | None, state: str) -> bool:
+        """UDC present, but no host write for stale_link_idle_min and Vin low/unreadable. Recent I/O always wins."""
+        limit = self.cfg.power.stale_link_idle_min * 60
+        idle = self.platform.image_idle_s()
+        if limit > 0 and idle is not None and idle >= limit and not power_ok:  # power_ok None = ADC unavailable
+            if not self._stale:
+                log.get().warning(
+                    "USB link stale: UDC %s but no host I/O for %.0f min and Vin %s: treating the car as gone",
+                    state, idle / 60, "unreadable" if power_ok is None else "low",
+                )
+            self._stale = True
+            return True
+        if self._stale:
+            log.get().info("USB link no longer stale (host I/O or Vin back; UDC %s)", state)
+            self._stale = False
+        return False
+
     def car_power(self) -> bool:
-        if self.cfg.power.source == "ups":
+        src = self.cfg.power.source
+        if src == "ups":
             vin = self.vin_v()
             if vin is not None:
                 return vin >= self.cfg.ups.vin_present_v
             self._warn("Vin unreadable, using the USB link")
         state = self.platform.udc_state()
-        if state in ABSENT_STATES:
-            return False
-        return True  # configured, suspended, or unknown (never detach on a read error)
+        udc_present = state not in ABSENT_STATES  # configured, suspended, or unknown (never detach on a read error)
+        if src == "auto":
+            vin = self.vin_v()
+            power_ok = None if vin is None else self._vin_power_ok(vin, state)
+            if not self.platform.gadget_is_up():
+                # Unbound: the UDC says nothing. After a stale detach, restored Vin hints that the car is back.
+                if self._stale:
+                    if power_ok:
+                        self._stale = False
+                        return True
+                    return False
+                return udc_present
+            if not udc_present:
+                self._stale = False
+                return False
+            return not self._link_stale(power_ok, state)
+        return udc_present
 
     def probe(self) -> list[float] | None:
         adc = self._adc_or_none()

@@ -43,6 +43,7 @@ def make(cfg_edit=None, volts=(5.0, 3.6, 5.0, 2.6), fail=False, udc_attached=Tru
         cfg_edit(cfg)
     plat = FakePlatform("/tmp/badcam-power-test")
     plat.car_attached = udc_attached
+    plat.idle_s = 5.0  # the host wrote 5 s ago unless a test says otherwise
     dev = FakeAds(volts, fail)
     mon = PowerMonitor(cfg, plat, opener=lambda u: dev)
     return mon, plat, dev
@@ -80,7 +81,7 @@ def test_vendor_channel_map_and_scales():
      ("not attached", False), ("default", False), ("powered", False), ("addressed", False)],
 )
 def test_car_present_follows_usb_link_states(state, present):
-    mon, plat, _ = make(volts=(0.0, 3.0, 0.0, 0.0))  # Vin 0 V must not matter
+    mon, plat, _ = make(volts=(5.0, 3.0, 0.0, 0.0))  # car power present: the USB link decides
     plat.udc_state = lambda: state
     assert mon.car_power() is present
 
@@ -109,7 +110,7 @@ def test_source_ups_uses_vin():
 
 def test_i2c_errors_do_not_affect_car_signal_and_battery_is_none():
     mon, plat, _ = make(fail=True, udc_attached=True)
-    assert mon.car_power() is True
+    assert mon.car_power() is True  # no ADC, recent I/O: UDC only
     assert mon.battery_v() is None  # unknown: low-battery rules are skipped
     plat.car_attached = False
     assert mon.car_power() is False
@@ -119,4 +120,121 @@ def test_driver_none():
     mon, plat, dev = make(lambda c: setattr(c.ups, "driver", "none"))
     assert mon.battery_v() is None and mon.vin_v() is None
     assert mon.probe() is None
+    assert mon.car_power() is True
+
+
+def _vin(dev, v):
+    dev.volts = (v, dev.volts[1], dev.volts[2], dev.volts[3])
+
+
+def test_vin_zero_with_recent_io_stays_present():
+    """Field case 17:54: car writing, UDC configured, vin 0.0 V. Never detach."""
+    mon, plat, dev = make(volts=(0.0, 4.0, 5.0, 2.6))
+    for _ in range(100):
+        plat.t += 30
+        plat.idle_s = 20.0  # keeps moving
+        assert mon.car_power() is True
+
+
+def test_configured_no_io_vin_low_is_stale_then_recovers(caplog):
+    import logging
+
+    mon, plat, dev = make(volts=(5.06, 4.25, 5.0, 2.6))
+    assert mon.car_power() is True
+    _vin(dev, 0.01)
+    plat.idle_s = 14 * 60
+    plat.t += 100
+    mon.car_power()
+    plat.t += 13
+    assert mon.car_power() is True  # 14 min idle < stale_link_idle_min (15)
+    plat.idle_s = 15 * 60 + 1
+    with caplog.at_level(logging.INFO):
+        assert mon.car_power() is False
+    assert any("USB link stale" in r.message for r in caplog.records)
+    _vin(dev, 3.43)  # flat residual voltage: still low
+    plat.t += 100
+    assert mon.car_power() is False
+    plat.idle_s = 3.0  # the car writes again: back at once, whatever vin says
+    assert mon.car_power() is True
+
+
+def test_configured_no_io_vin_ok_stays_present():
+    mon, plat, dev = make(volts=(5.0, 4.0, 5.0, 2.6))
+    plat.idle_s = 6 * 3600  # parked and awake, nothing written
+    for _ in range(5):
+        plat.t += 60
+        assert mon.car_power() is True
+
+
+def test_vin_alone_never_detaches():
+    mon, plat, dev = make(volts=(5.0, 4.0, 5.0, 2.6))
+    assert mon.car_power() is True
+    _vin(dev, 0.0)
+    plat.idle_s = 60.0
+    for _ in range(20):
+        plat.t += 30
+        assert mon.car_power() is True
+
+
+def test_stale_detach_then_vin_hint_reattaches():
+    mon, plat, dev = make(volts=(0.0, 4.0, 0.0, 2.6))
+    plat.idle_s = 3600.0
+    mon.car_power()
+    plat.t += 13
+    assert mon.car_power() is False  # stale
+    plat.gadget = False  # detached work: unbound
+    assert mon.car_power() is False
+    _vin(dev, 5.0)
+    mon.car_power()
+    plat.t += 13
+    assert mon.car_power() is True  # Vin back: speeds up re-attach detection
+
+
+def test_gadget_unbound_without_stale_follows_udc_not_vin():
+    mon, plat, dev = make(volts=(5.0, 4.0, 5.0, 2.6))
+    plat.gadget = False  # ordinary detach (USB lost); a live 12 V adapter must not look like the car
+    assert mon.car_power() is False
+
+
+def test_stale_rule_disabled_with_zero():
+    mon, plat, dev = make(lambda c: setattr(c.power, "stale_link_idle_min", 0), volts=(0.0, 4.0, 0.0, 2.6))
+    plat.idle_s = 1e6
+    plat.t += 100
+    assert mon.car_power() is True
+
+
+def test_vin_flapping_is_debounced_but_never_detaches():
+    mon, plat, dev = make(volts=(5.0, 4.0, 5.0, 2.6))
+    plat.idle_s = 9999.0
+    assert mon.car_power() is True  # vin ok at first read
+    for _ in range(10):
+        _vin(dev, 0.0)
+        plat.t += 5
+        assert mon.car_power() is True  # debounce: vin not yet "low"
+        _vin(dev, 5.0)
+        plat.t += 5
+        assert mon.car_power() is True
+
+
+def test_no_adc_uses_udc_plus_io_staleness():
+    mon, plat, _ = make(fail=True, udc_attached=True)
+    assert mon.car_power() is True
+    plat.idle_s = 20 * 60
+    assert mon.car_power() is False  # configured, no I/O for 20 min, ADC unavailable
+    plat.idle_s = 1.0
+    assert mon.car_power() is True
+    mon2, plat2, _ = make(lambda c: setattr(c.ups, "driver", "none"), udc_attached=False)
+    assert mon2.car_power() is False
+
+
+def test_source_udc_ignores_vin_and_io():
+    mon, plat, _ = make(lambda c: setattr(c.power, "source", "udc"), volts=(0.0, 3.0, 0.0, 0.0))
+    plat.idle_s = 1e6
+    plat.t += 1000
+    assert mon.car_power() is True
+
+
+def test_unreadable_image_never_counts_as_stale():
+    mon, plat, _ = make(fail=True)
+    plat.idle_s = None
     assert mon.car_power() is True

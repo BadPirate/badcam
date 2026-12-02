@@ -510,3 +510,183 @@ def test_periodic_and_start_status_lines(env):
             assert key in s[0]
         env.daemon.startup()  # a later start shows the previous status
         assert any("previous run's last status" in line for line in cap.lines)
+
+
+def test_stale_udc_low_vin_goes_detached_then_standby_then_back(env):
+    """Real PowerMonitor on a fake ADC: UDC says configured, Vin is gone."""
+    from badcam.power import PowerMonitor
+    from tests.test_power import FakeAds
+
+    dev = FakeAds((5.06, 4.05, 5.0, 2.6))
+    mon = PowerMonitor(env.cfg, env.p, opener=lambda u: dev)
+    env.daemon.power = mon
+    env.cfg.live.enabled = False
+    env.build(events=1, minutes=1)
+    env.daemon.startup()
+    env.daemon.step()
+    assert env.daemon.state == RECORDING
+    dev.volts = (0.01, 4.05, 0.0, 2.6)
+    assert env.p.udc_state() == "configured"
+    env.p.idle_s = 20 * 60  # and the host has been silent for 20 min
+    drive(env, until=lambda: env.daemon.state != RECORDING)
+    assert env.daemon.state == DETACHED_WORK
+    env.daemon.step()  # upload + delete, gadget unbound for it and rebound after
+    assert env.daemon.state == ON_BATTERY_IDLE and env.files_left() == []
+    assert env.p.rw_while_gadget_up == 0 and env.p.gadget
+    assert env.p.poweroffs == 0
+    dev.volts = (5.06, 4.05, 5.0, 2.6)  # car power returns
+    drive(env, steps=50, until=lambda: env.daemon.state == RECORDING)
+    assert env.daemon.state == RECORDING
+
+
+def test_low_battery_shutdown_in_standby_and_recording(env):
+    env.cfg.power.shutdown_debounce_s = 30
+    env.daemon.startup()
+    env.daemon.set_state(ON_BATTERY_IDLE)
+    env.power.car = False
+    env.power.vbat = 3.45  # above vbat_low_v (3.4) but below shutdown_vbatt (3.5)
+    env.daemon.step()
+    assert env.p.poweroffs == 0  # debounce
+    env.p.t += 31
+    env.daemon.step()
+    assert env.p.poweroffs == 1 and env.daemon.stopped
+
+
+def test_low_battery_shutdown_debounce_resets_and_needs_no_car(env):
+    env.daemon.startup()
+    env.power.car = False
+    env.power.vbat = 3.45
+    env.daemon.step()
+    env.p.t += 20
+    env.power.vbat = 3.9  # sag recovered
+    env.daemon.step()
+    env.power.vbat = 3.45
+    env.p.t += 20
+    env.daemon.step()
+    assert env.p.poweroffs == 0
+    env.power.car = True  # car power present: never shut down for vbatt
+    env.p.t += 100
+    env.daemon.step()
+    assert env.p.poweroffs == 0
+    env.cfg.power.shutdown_vbatt = 0
+    env.power.car = False
+    env.p.t += 100
+    env.daemon.step()
+    env.p.t += 100
+    env.daemon.step()
+    assert env.p.poweroffs == 0  # disabled
+
+
+def _real_monitor(env, vin=5.0, vbatt_raw=4.05):
+    from badcam.power import PowerMonitor
+    from tests.test_power import FakeAds
+
+    dev = FakeAds((vin, vbatt_raw, 5.0, 2.6))
+    env.daemon.power = PowerMonitor(env.cfg, env.p, opener=lambda u: dev)
+    return dev
+
+
+def test_boot_with_implausible_vbatt_never_shuts_down(env, caplog):
+    """Field boot loop: vbatt 0.2-0.56 V and vin -0.0 V at boot / battery jumper pulled."""
+    import logging
+
+    env.cfg.power.shutdown_grace_s = 180
+    env.daemon._t0 = env.p.now()
+    env.power.car = False
+    env.power.vbat = 0.4
+    env.daemon.startup()
+    with caplog.at_level(logging.WARNING):
+        for _ in range(60):  # well past grace and the debounce
+            env.p.t += 10
+            env.daemon.step()
+            if env.daemon.stopped:
+                break
+    assert env.p.poweroffs == 0 and not env.daemon.stopped
+    assert sum("implausible" in r.message for r in caplog.records) == 1  # WARN once
+    env.power.vbat = 4.9  # over the ceiling is an ADC fault as well
+    for _ in range(10):
+        env.p.t += 10
+        env.daemon.step()
+    assert env.p.poweroffs == 0
+
+
+def test_no_shutdown_inside_grace_then_shutdown_after(env):
+    env.cfg.power.shutdown_grace_s = 180
+    env.daemon._t0 = env.p.now()
+    env.power.car = False
+    env.power.vbat = 3.45  # plausible, below shutdown_vbatt (3.5)
+    env.daemon.startup()
+    for _ in range(10):  # 100 s: still in grace
+        env.p.t += 10
+        env.daemon.step()
+    assert env.p.poweroffs == 0
+    env.p.t += 100  # grace over, but the debounce window has to fill again
+    env.daemon.step()
+    assert env.p.poweroffs == 0
+    for _ in range(5):
+        env.p.t += 10
+        env.daemon.step()
+        if env.daemon.stopped:
+            break
+    assert env.p.poweroffs == 1 and env.daemon.stopped
+
+
+def test_plausible_low_vbatt_after_grace_with_car_absent_shuts_down_on_median(env):
+    env.cfg.power.shutdown_grace_s = 180
+    env.cfg.power.shutdown_debounce_s = 30
+    env.daemon._t0 = env.p.now() - 1000
+    env.daemon.startup()
+    env.daemon.set_state(ON_BATTERY_IDLE)
+    env.power.car = False
+    seq = iter([3.45, 3.45, 3.9, 3.45, 3.45, 3.45, 3.45, 3.45])  # one outlier sample does not move the median
+    env.power.vbat_fn = lambda: next(seq, 3.45)
+    for _ in range(8):
+        env.p.t += 5
+        env.daemon.step()
+        if env.daemon.stopped:
+            break
+    assert env.p.poweroffs == 1
+
+
+def test_configured_recent_io_vin_zero_stays_recording_even_on_low_vbatt(env):
+    env.cfg.power.shutdown_grace_s = 0
+    env.cfg.live.enabled = False
+    dev = _real_monitor(env, vin=0.0, vbatt_raw=3.0)  # vbatt 3.2 V, below shutdown_vbatt
+    env.p.idle_s = 30.0  # the car is writing
+    env.daemon.startup()
+    for _ in range(40):
+        env.p.t += 10
+        env.daemon.step()
+    assert env.daemon.state == RECORDING
+    assert env.p.poweroffs == 0 and env.p.gadget and "gadget_down" not in env.p.calls
+
+
+def test_configured_no_io_vin_low_detaches_and_vin_ok_does_not(env):
+    env.cfg.live.enabled = False
+    env.build(events=1, minutes=1)
+    dev = _real_monitor(env, vin=5.0)
+    env.p.idle_s = 3 * 3600  # parked and awake, vin fine: stays
+    env.daemon.startup()
+    for _ in range(30):
+        env.daemon.step()
+    assert env.daemon.state == RECORDING and "gadget_down" not in env.p.calls
+    dev.volts = (0.0, 4.05, 0.0, 2.6)  # weak adapter / car off, host silent for hours
+    drive(env, until=lambda: env.daemon.state != RECORDING)
+    assert env.daemon.state == DETACHED_WORK
+
+
+def test_no_adc_stale_io_detaches_without_vin(env):
+    from badcam.power import PowerMonitor
+    from tests.test_power import FakeAds
+
+    env.cfg.live.enabled = False
+    dev = FakeAds((5.0, 4.0, 5.0, 2.6), fail=True)
+    env.daemon.power = PowerMonitor(env.cfg, env.p, opener=lambda u: dev)
+    env.p.idle_s = 5.0
+    env.daemon.startup()
+    for _ in range(10):
+        env.daemon.step()
+    assert env.daemon.state == RECORDING
+    env.p.idle_s = 16 * 60
+    drive(env, until=lambda: env.daemon.state != RECORDING)
+    assert env.daemon.state == DETACHED_WORK

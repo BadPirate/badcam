@@ -54,3 +54,29 @@ def test_check_config_cli_exit_codes(tmp_path, capsys):
     from badcam.__main__ import main
     assert main(["check-config", "--config", str(tmp_path / "nope.toml")]) == 1
     assert main(["check-config", "--config", "config/badcam.example.toml"]) == 0
+
+
+def test_new_power_keys_defaults_and_validation():
+    cfg, problems = config.parse(GOOD)
+    assert problems == []
+    pw = cfg.power
+    assert (pw.car_vin_min, pw.car_vin_debounce_s, pw.shutdown_vbatt, pw.shutdown_debounce_s) == (4.5, 12, 3.5, 30)
+    cfg, problems = config.parse({**GOOD, "power": {"car_vin_min": 4.2, "shutdown_vbatt": 0, "car_vin_debounce_s": 5}})
+    assert problems == [] and cfg.power.car_vin_min == 4.2 and cfg.power.shutdown_vbatt == 0
+    _, problems = config.parse({**GOOD, "power": {"car_vin_min": 0, "shutdown_vbatt": 2.0, "shutdown_debounce_s": -1}})
+    text = "\n".join(problems)
+    assert "car_vin_min" in text and "shutdown_vbatt" in text and "debounce_s" in text
+
+
+def test_stale_grace_floor_keys():
+    cfg, problems = config.parse(GOOD)
+    assert problems == []
+    pw = cfg.power
+    assert (pw.stale_link_idle_min, pw.shutdown_grace_s, pw.vbatt_floor) == (15, 180, 2.8)
+    cfg, problems = config.parse({**GOOD, "power": {"stale_link_idle_min": 0, "shutdown_grace_s": 0, "vbatt_floor": 3.0}})
+    assert problems == [] and cfg.power.stale_link_idle_min == 0
+    _, problems = config.parse({**GOOD, "power": {"stale_link_idle_min": -1, "shutdown_grace_s": -5, "vbatt_floor": 4.6}})
+    text = "\n".join(problems)
+    assert "stale_link_idle_min" in text and "shutdown_grace_s" in text and "vbatt_floor" in text
+    _, problems = config.parse({**GOOD, "power": {"vbatt_floor": 3.6}})
+    assert any("vbatt_floor must be below" in x for x in problems)
