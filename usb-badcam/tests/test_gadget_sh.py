@@ -50,3 +50,27 @@ def test_up_repoints_lun_at_current_image(env):
     assert (g / "UDC").read_text().strip() == "fake.usb"
     assert run(e, "down").returncode == 0
     assert run(e, "down").returncode == 0
+
+
+def test_reset_cycles_the_controller_and_rebinds(env, tmp_path):
+    e, g, lun = env
+    (g / "configs" / "c.1").mkdir(parents=True)
+    (g / "UDC").write_text("fake.usb")
+    drv = tmp_path / "dwc2"
+    drv.mkdir()
+    e = dict(e, BADCAM_DWC2_DIR=str(drv), BADCAM_RESET_SLEEP="0")
+    r = run(e, "reset")
+    assert r.returncode == 0, r.stderr
+    assert (drv / "unbind").read_text().strip() == "fake.usb"
+    assert (drv / "bind").read_text().strip() == "fake.usb"
+    assert (g / "UDC").read_text().strip() == "fake.usb"
+    assert (lun / "file").read_text().strip() == "/x/cam.img"  # LUN handled by down/up
+
+
+def test_reset_without_udc_fails(env, tmp_path):
+    e, g, lun = env
+    empty = tmp_path / "noudc"
+    empty.mkdir()
+    e = dict(e, BADCAM_UDC_DIR=str(empty), BADCAM_DWC2_DIR=str(tmp_path), BADCAM_RESET_SLEEP="0")
+    r = run(e, "reset")
+    assert r.returncode == 1 and "no UDC" in r.stderr

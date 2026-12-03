@@ -28,6 +28,9 @@ UPS_ABSENT_V = 3.8
 UPS_DEBOUNCE_S = 5
 IDLE_POLL_S = 2  # standby: notice the host coming back within seconds
 BRIEF_MAX_S = 300
+STUCK_PING_RETRY_S = 60  # re-try telling the website about a changed usb_stuck flag
+STUCK_PING_REPEAT_S = 300  # while stuck, repeat the report so the website keeps seeing it
+LINK_OK_STATES = ("configured", "suspended")  # a suspended host is still a connected host
 VBATT_MAX = 4.5  # above this the reading is implausible for one Li-ion cell (+0.2 V offset included)
 
 ClientFactory = Callable[[Config], ApiClient]
@@ -75,6 +78,12 @@ class Daemon:
         self._last_wifi_poll = -1e12
         self.stopped = False
         self.last_summary = ""
+        self.usb_state: str | None = None
+        self.usb_stuck = False  # link declared stuck: reported in the ping so the website can mail
+        self._stuck_since: float | None = None
+        self._stuck_reset_done = False
+        self._stuck_reported = False
+        self._stuck_ping_at = -1e12
 
     # -- helpers ----------------------------------------------------------------
     def set_state(self, new: str) -> None:
@@ -91,6 +100,7 @@ class Daemon:
             "pending_files": self.pending_files,
             "last_summary": self.last_summary,
             "gadget_up": self.p.gadget_is_up(),
+            "usb_stuck": self.usb_stuck,
         }
         info.update(self._telemetry())
         info.update(extra or {})
@@ -111,6 +121,7 @@ class Daemon:
             "state": self.state,
             "car_power": self.power.car_power(),
             "pending_files": self.pending_files,
+            "usb_stuck": self.usb_stuck,
         }
         vin, vbat = getattr(self.power, "vin_v", lambda: None)(), self.power.battery_v()
         if vin is not None:
@@ -294,9 +305,84 @@ class Daemon:
             )
             self._status_line("ups-input")
 
+    # -- USB link watch -----------------------------------------------------------
+    def _vin_str(self) -> str:
+        vin = getattr(self.power, "vin_v", lambda: None)()
+        return "?" if vin is None else f"{vin:.1f}V"
+
+    def _log_usb_link(self, st: str) -> None:
+        """Log every UDC state change with the negotiated speed and Vin; WARN on a full-speed link."""
+        if st == self.usb_state:
+            return
+        speed = self.p.udc_speed()
+        prev = self.usb_state or "unknown"
+        self.usb_state = st
+        log.get().info("usb link: %s -> %s (%s) vin=%s", prev, st, speed.lower(), self._vin_str())
+        if st == "configured" and speed.lower() == "full-speed":
+            log.get().warning("usb link came up at full-speed instead of high-speed (cable or port problem?)")
+
+    def _clear_usb_episode(self, why: str) -> None:
+        if self.usb_stuck:
+            log.get().info("usb link no longer stuck (%s)", why)
+        self.usb_stuck = False
+        self._stuck_since = None
+        self._stuck_reset_done = False
+
+    def _usb_watch(self) -> None:
+        """Stuck-link rule: car power present (debounced Vin) and the UDC not configured for usb.stuck_after_s,
+        counted from the last time the gadget was (re)bound. Then ONE controller reset per power-on episode (if
+        usb.stuck_reset), and if the link is still down usb.stuck_after_s later, usb_stuck is reported."""
+        st = self.p.udc_state()
+        self._log_usb_link(st)
+        vin_ok = getattr(self.power, "car_vin_ok", lambda: None)()
+        if st in LINK_OK_STATES or not vin_ok:
+            self._clear_usb_episode("link up" if st in LINK_OK_STATES else "car power gone")
+        elif self.state in (DETACHED_WORK, LIVE_UPLOAD) or not self.p.gadget_is_up():
+            self._stuck_since = None  # the gadget is down on purpose: the clock restarts after the rebind
+        else:
+            now = self.p.now()
+            if self._stuck_since is None:
+                self._stuck_since = now
+            elif now - self._stuck_since >= self.cfg.usb.stuck_after_s:
+                if self.cfg.usb.stuck_reset and not self._stuck_reset_done:
+                    self._stuck_reset_done = True
+                    log.get().warning(
+                        "usb link stuck: car power present (vin=%s) but UDC %s for %.0fs: full controller reset",
+                        self._vin_str(), st, now - self._stuck_since,
+                    )
+                    try:
+                        self.p.gadget_reset()
+                    except Exception as exc:
+                        log.get().error("usb controller reset failed: %s", exc)
+                    self._stuck_since = self.p.now()
+                elif not self.usb_stuck:
+                    self.usb_stuck = True
+                    log.get().warning(
+                        "USB LINK STUCK: car power present (vin=%s) but UDC %s for %.0fs%s: "
+                        "unplug the data cable and use another USB port",
+                        self._vin_str(), st, now - self._stuck_since,
+                        " even after a controller reset" if self._stuck_reset_done else " (usb.stuck_reset is off)",
+                    )
+        self._report_usb_stuck()
+
+    def _report_usb_stuck(self) -> None:
+        """Tell the website (a ping carries usb_stuck) when the flag changes, and repeat while stuck."""
+        now = self.p.now()
+        changed = self.usb_stuck != self._stuck_reported
+        if not (changed and now - self._stuck_ping_at >= STUCK_PING_RETRY_S) and not (
+            self.usb_stuck and now - self._stuck_ping_at >= STUCK_PING_REPEAT_S
+        ):
+            return
+        self._stuck_ping_at = now
+        client = self.network_ok()  # pings with the current usb_stuck; None = no upload network yet
+        if client is not None:
+            client.close()
+            self._stuck_reported = self.usb_stuck
+
     def step(self) -> None:
         """One iteration of the current state."""
         self._log_housekeeping()
+        self._usb_watch()
         car = self.power.car_power()
         if not car and self.battery_critical():
             self.critical_shutdown()
@@ -565,6 +651,7 @@ class Daemon:
                 self.p.unmount()
         finally:
             self.p.gadget_up()
+            self._stuck_since = None  # the link gets usb.stuck_after_s to enumerate after this rebind
         log.get().info("drive absent for %.1fs", self.p.now() - absent_from)
         self.last_summary = f"detached({'brief' if brief else 'full'}) {reason}: " + stats.summary()
         log.get().info(self.last_summary)

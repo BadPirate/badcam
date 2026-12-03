@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bind/unbind the USB mass-storage gadget (configfs). Usage: gadget.sh up|down|status
+# Bind/unbind the USB mass-storage gadget (configfs). Usage: gadget.sh up|down|reset|status
 # The configfs layout is adapted from teslausb run/enable_gadget.sh (MIT), see NOTICE.
 set -euo pipefail
 
@@ -108,6 +108,25 @@ down() {
   release_lun "$gadget/functions/mass_storage.0/lun.0"
 }
 
+# Full controller reset, for a link the car does not enumerate (plain soft_connect toggles and UDC
+# rebinds do not help): unbind the gadget, unbind and rebind dwc2, then bind the gadget again.
+reset() {
+  local udc drv pause="${BADCAM_RESET_SLEEP:-2}"
+  drv="${BADCAM_DWC2_DIR:-/sys/bus/platform/drivers/dwc2}"
+  udc=$(first_udc || true)
+  if [ -z "$udc" ]; then
+    echo "badcam: no UDC found, cannot reset" >&2
+    exit 1
+  fi
+  down
+  echo "badcam: resetting USB controller $udc" > /dev/kmsg 2> /dev/null || true
+  echo "$udc" > "$drv/unbind" || echo "badcam: dwc2 unbind failed" >&2
+  sleep "$pause"
+  echo "$udc" > "$drv/bind" || echo "badcam: dwc2 bind failed" >&2
+  sleep "$pause"
+  up
+}
+
 status() {
   local f found=0
   for f in /sys/class/udc/*/state; do
@@ -121,9 +140,10 @@ status() {
 case "${1:-}" in
   up) up ;;
   down) down ;;
+  reset) reset ;;
   status) status ;;
   *)
-    echo "usage: $0 up|down|status" >&2
+    echo "usage: $0 up|down|reset|status" >&2
     exit 2
     ;;
 esac

@@ -94,6 +94,12 @@ class DeleteCfg:
 
 
 @dataclass
+class UsbCfg:
+    stuck_after_s: int = 60  # car power present (Vin) but the UDC not configured this long = link stuck
+    stuck_reset: bool = True  # one full dwc2 controller reset per power-on episode (false = alert only)
+
+
+@dataclass
 class LogCfg:
     status_interval_min: int = 15  # periodic status line (0 = off)
 
@@ -107,6 +113,7 @@ class Config:
     ups: UpsCfg = field(default_factory=UpsCfg)
     live: LiveCfg = field(default_factory=LiveCfg)
     delete: DeleteCfg = field(default_factory=DeleteCfg)
+    usb: UsbCfg = field(default_factory=UsbCfg)
     log: LogCfg = field(default_factory=LogCfg)
 
     def upload_ssids(self) -> set[str]:
@@ -137,14 +144,14 @@ def _fill(cls: type, data: dict[str, Any], section: str, problems: list[str]) ->
 def parse(data: dict[str, Any]) -> tuple[Config, list[str]]:
     problems: list[str] = []
     cfg = Config()
-    for name in ("server", "storage", "power", "ups", "live", "delete", "log"):
+    for name in ("server", "storage", "power", "ups", "live", "delete", "usb", "log"):
         section = data.get(name, {})
         if not isinstance(section, dict):
             problems.append(f"[{name}] must be a table")
             continue
         setattr(cfg, name, _fill(type(getattr(cfg, name)), section, name, problems))
     for key in data:
-        if key not in ("server", "wifi", "storage", "power", "ups", "live", "delete", "log"):
+        if key not in ("server", "wifi", "storage", "power", "ups", "live", "delete", "usb", "log"):
             problems.append(f"unknown section '{key}'")
     wifi = data.get("wifi", [])
     if not isinstance(wifi, list):
@@ -229,6 +236,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("power.source = ups needs ups.driver = ads1015")
     if cfg.log.status_interval_min < 0:
         p.append("log.status_interval_min must be >= 0")
+    if cfg.usb.stuck_after_s < 10:
+        p.append("usb.stuck_after_s must be at least 10")
     dl = cfg.delete
     if dl.quiet_s < 0 or dl.min_interval_min < 0 or dl.max_wait_min < 0:
         p.append("delete.* values must be >= 0")
