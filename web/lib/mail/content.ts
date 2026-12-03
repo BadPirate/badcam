@@ -152,7 +152,7 @@ export function summaryMessage(s: SummaryInput): Message {
   }
 }
 
-export type AlertKind = "lowBattery" | "lowCard" | "offline"
+export type AlertKind = "lowBattery" | "lowCard" | "offline" | "usbStuck"
 
 export function alertMessage(
   device: string,
@@ -160,7 +160,9 @@ export function alertMessage(
   publicUrl: string,
 ): Message {
   return {
-    subject: `Badcam alert: ${device}`,
+    subject: alerts.every((a) => a.kind === "usbStuck")
+      ? "Badcam: USB drive not connected to the car"
+      : `Badcam alert: ${device}`,
     heading: `Alert for ${device}`,
     paragraphs: alerts.map((a) => a.text),
     ...(publicUrl

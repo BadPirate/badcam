@@ -69,5 +69,9 @@ interval_s = 300
 reclaim_eject = true     # briefly eject the drive to delete uploaded-and-verified files (see [delete])
 reclaim_gb = 8           # force trigger: this much uploaded-but-undeleted data
 
+[usb]
+stuck_after_s = 60       # car power present (Vin) but the USB link not configured this long = stuck
+stuck_reset = true       # try ONE full dwc2 controller reset per power-on episode; false = only alert (via the website)
+
 [log]
 status_interval_min = 15   # one status line (state, USB, Vin/Vbatt/Vout/temp, Wi-Fi, files, uptime); 0 = off

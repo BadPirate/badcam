@@ -15,8 +15,10 @@ from .config import Config
 class Platform(Protocol):
     def gadget_up(self) -> None: ...
     def gadget_down(self) -> None: ...
+    def gadget_reset(self) -> None: ...
     def gadget_is_up(self) -> bool: ...
     def udc_state(self) -> str: ...
+    def udc_speed(self) -> str: ...
     def mount_ro(self) -> Path: ...
     def mount_rw(self) -> Path: ...
     def unmount(self) -> None: ...
@@ -73,6 +75,10 @@ class LinuxPlatform:
     def gadget_down(self) -> None:
         self._run([self.GADGET_SH, "down"], timeout=30)
 
+    def gadget_reset(self) -> None:
+        """Full dwc2 controller reset (unbind the gadget, unbind/bind the driver, rebind)."""
+        self._run([self.GADGET_SH, "reset"], timeout=30)
+
     def gadget_is_up(self) -> bool:
         try:
             return Path("/sys/kernel/config/usb_gadget/badcam/UDC").read_text().strip() != ""
@@ -81,6 +87,14 @@ class LinuxPlatform:
 
     def udc_state(self) -> str:
         for p in sorted(Path("/sys/class/udc").glob("*/state")):
+            try:
+                return p.read_text().strip()
+            except OSError:
+                continue
+        return "unknown"
+
+    def udc_speed(self) -> str:
+        for p in sorted(Path("/sys/class/udc").glob("*/current_speed")):
             try:
                 return p.read_text().strip()
             except OSError:
@@ -226,6 +240,7 @@ class FakePlatform:
         self.dirty = False
         self.idle_s: float | None = 3600.0
         self.fsck_age: float | None = 0.0
+        self.speed: str | None = None  # udc_speed() override
 
     def _rec(self, name: str) -> None:
         self.calls.append(name)
@@ -240,11 +255,20 @@ class FakePlatform:
         self._rec("gadget_down")
         self.gadget = False
 
+    def gadget_reset(self) -> None:
+        self._rec("gadget_reset")
+        self.gadget = True
+
     def gadget_is_up(self) -> bool:
         return self.gadget
 
     def udc_state(self) -> str:
         return "configured" if (self.gadget and self.car_attached) else "not attached"
+
+    def udc_speed(self) -> str:
+        if self.speed is not None:
+            return self.speed
+        return "high-speed" if self.udc_state() == "configured" else "UNKNOWN"
 
     def mount_ro(self) -> Path:
         self._rec("mount_ro")

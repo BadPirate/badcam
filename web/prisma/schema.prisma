@@ -33,6 +33,7 @@ model Device {
   alertLowBatteryAt DateTime?
   alertLowCardAt    DateTime?
   alertOfflineAt    DateTime?
+  alertUsbStuckAt   DateTime?
   events            Event[]
   clips             Clip[]
 }

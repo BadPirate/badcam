@@ -52,6 +52,7 @@ function device(over: Partial<DeviceRow> = {}): DeviceRow {
     alertLowBatteryAt: null,
     alertLowCardAt: null,
     alertOfflineAt: null,
+    alertUsbStuckAt: null,
     ...over,
   }
 }
@@ -279,5 +280,29 @@ describe("device alerts", () => {
     expect(d.alertOfflineAt).not.toBeNull()
     expect(d.alertLowBatteryAt).toBeNull()
     expect(h.sent[0]!.paragraphs).toHaveLength(2)
+  })
+
+  it("mails a stuck USB link once, then re-arms when the link is healthy", async () => {
+    const stuck = JSON.stringify({ battery_v: 4, usb_stuck: true })
+    const d = device({ lastStatus: stuck })
+    const h = harness({ stored: on, devices: [d] })
+    expect(await runDeviceAlerts(h.deps)).toBe(1)
+    const m = h.sent[0]!
+    expect(m.subject).toBe("Badcam: USB drive not connected to the car")
+    expect(JSON.stringify(m.paragraphs)).toContain("different USB port")
+    expect(d.alertUsbStuckAt).toEqual(NOW)
+    expect(await runDeviceAlerts(h.deps)).toBe(0)
+    d.lastStatus = JSON.stringify({ battery_v: 4, usb_stuck: false })
+    await runDeviceAlerts(h.deps)
+    expect(d.alertUsbStuckAt).toBeNull()
+    d.lastStatus = stuck
+    expect(await runDeviceAlerts(h.deps)).toBe(1)
+  })
+
+  it("ignores usb_stuck when alerts are off", async () => {
+    const d = device({ lastStatus: JSON.stringify({ usb_stuck: true }) })
+    const h = harness({ devices: [d] })
+    expect(await runDeviceAlerts(h.deps)).toBe(0)
+    expect(d.alertUsbStuckAt).toBeNull()
   })
 })

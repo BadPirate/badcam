@@ -80,6 +80,7 @@ class Ads1015:
 class PowerSource(Protocol):
     def car_power(self) -> bool: ...
     def vin_v(self) -> float | None: ...
+    def car_vin_ok(self) -> bool | None: ...
     def battery_v(self) -> float | None: ...
 
 
@@ -204,6 +205,13 @@ class PowerMonitor:
                 log.get().info("vin below car_vin_min (%.2f V, UDC %s): hint only, I/O decides", vin, state)
         return self._vin_ok
 
+    def car_vin_ok(self) -> bool | None:
+        """Debounced "Vin >= power.car_vin_min", independent of the USB link; None when Vin is unreadable."""
+        vin = self.vin_v()
+        if vin is None:
+            return None
+        return self._vin_power_ok(vin, self.platform.udc_state())
+
     def _link_stale(self, power_ok: bool | None, state: str) -> bool:
         """UDC present, but no host write for stale_link_idle_min and Vin low/unreadable. Recent I/O always wins."""
         limit = self.cfg.power.stale_link_idle_min * 60
@@ -261,13 +269,17 @@ class FakePower:
         self.car = car
         self.vbat = vbat
         self.car_fn: Callable[[], bool] | None = None
+        self.vin_ok: bool | None = None  # car_vin_ok() override; None follows car_power()
         self.vbat_fn: Callable[[], float | None] | None = None
 
     def car_power(self) -> bool:
         return self.car_fn() if self.car_fn else self.car
 
     def vin_v(self) -> float | None:
-        return 5.1 if self.car_power() else 0.0
+        return 5.1 if self.car_vin_ok() else 0.0
+
+    def car_vin_ok(self) -> bool | None:
+        return self.car_power() if self.vin_ok is None else self.vin_ok
 
     def telemetry(self) -> dict:
         return {"vin_v": self.vin_v(), "battery_v": self.battery_v(), "vout_v": 5.0, "temp_c": 25.0}

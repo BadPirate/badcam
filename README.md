@@ -48,7 +48,7 @@ Path grammar (relative to `TeslaCam/`, forward slashes, each segment percent-enc
 Anything else is `400 bad_path`. Event key = the folder name; for RecentClips it is the first 13 characters of the file name (`YYYY-MM-DD_HH`).
 
 ### `POST /api/v1/ping`
-Body (all optional): `{"version":"2.0.0","state":"RECORDING","car_power":true,"vin_v":5.1,"battery_v":4.05,"free_bytes":123,"pending_files":40}`.
+Body (all optional): `{"version":"2.0.0","state":"RECORDING","car_power":true,"usb_stuck":false,"vin_v":5.1,"battery_v":4.05,"free_bytes":123,"pending_files":40}`.
 `200 {"ok":true,"device":"<name>","time":"<ISO UTC>","max_chunk_bytes":16777216,"accepting":true}`. `accepting` is false when the server disk is below its floor.
 
 ### `POST /api/v1/files/check`

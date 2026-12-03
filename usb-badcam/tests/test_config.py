@@ -80,3 +80,12 @@ def test_stale_grace_floor_keys():
     assert "stale_link_idle_min" in text and "shutdown_grace_s" in text and "vbatt_floor" in text
     _, problems = config.parse({**GOOD, "power": {"vbatt_floor": 3.6}})
     assert any("vbatt_floor must be below" in x for x in problems)
+
+
+def test_usb_section():
+    cfg, problems = config.parse(GOOD)
+    assert problems == [] and cfg.usb.stuck_after_s == 60 and cfg.usb.stuck_reset is True
+    cfg, problems = config.parse({**GOOD, "usb": {"stuck_after_s": 90, "stuck_reset": False}})
+    assert problems == [] and cfg.usb.stuck_after_s == 90 and cfg.usb.stuck_reset is False
+    _, problems = config.parse({**GOOD, "usb": {"stuck_after_s": 1}})
+    assert any("usb.stuck_after_s" in p for p in problems)

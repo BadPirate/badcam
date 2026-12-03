@@ -32,10 +32,17 @@ export type DeviceRow = {
   alertLowBatteryAt: Date | null
   alertLowCardAt: Date | null
   alertOfflineAt: Date | null
+  alertUsbStuckAt: Date | null
 }
 
 export type DeviceAlertPatch = Partial<
-  Pick<DeviceRow, "alertLowBatteryAt" | "alertLowCardAt" | "alertOfflineAt">
+  Pick<
+    DeviceRow,
+    | "alertLowBatteryAt"
+    | "alertLowCardAt"
+    | "alertOfflineAt"
+    | "alertUsbStuckAt"
+  >
 >
 
 export type NotifyStore = {
@@ -116,6 +123,7 @@ function parseStatus(text: string | null): {
   battery_v?: number
   free_bytes?: number
   state?: string
+  usb_stuck?: boolean
 } {
   try {
     const v: unknown = text ? JSON.parse(text) : {}
@@ -224,6 +232,12 @@ export async function runDeviceAlerts(deps: NotifyDeps): Promise<number> {
           now.getTime() - d.lastSeenAt.getTime() >
             p.alertOfflineHours * 3600_000,
         text: `Not seen since ${d.lastSeenAt ? formatCarTime(d.lastSeenAt) : "ever"} UTC (alert after ${p.alertOfflineHours} h).`,
+      },
+      {
+        kind: "usbStuck",
+        field: "alertUsbStuckAt",
+        active: s.usb_stuck === true,
+        text: "The car is on but is not using the drive. The Pi already tried to reset its USB port. Unplug the USB data cable from the car and plug it into a different USB port.",
       },
     ]
     const patch: DeviceAlertPatch = {}
