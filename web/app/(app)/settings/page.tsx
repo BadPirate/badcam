@@ -23,7 +23,16 @@ import { loadMailContext } from "@/lib/mail/store"
 import { RetentionForm } from "@/components/retention-form"
 import { formatCarTime } from "@/lib/format"
 import { diskUsage, formatBytes } from "@/lib/storage/disk"
+import { loadTesla, getStored as getTeslaStored } from "@/lib/fleet/store"
+import {
+  Copyable,
+  TeslaKeyForm,
+  TeslaRegisterForm,
+  TeslaSettingsForm,
+} from "@/components/tesla-forms"
+import { SCOPES } from "@/lib/fleet/config"
 import { revokeDevice } from "./actions"
+import { disconnectTesla } from "./tesla-actions"
 
 export const dynamic = "force-dynamic"
 
@@ -44,7 +53,13 @@ function parseStatus(text: string | null): Status {
   }
 }
 
-export default async function SettingsPage() {
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tesla_error?: string }>
+}) {
+  const { tesla_error: teslaError } = await searchParams
+  const [tesla, teslaRow] = await Promise.all([loadTesla(), getTeslaStored()])
   const [devices, runs, disk, totals, settings, preview, mail] =
     await Promise.all([
       db.device.findMany({ orderBy: { createdAt: "asc" } }),
@@ -164,6 +179,77 @@ export default async function SettingsPage() {
         <TestEmailForm />
         <h3 className="font-semibold">Notifications</h3>
         <NotificationsForm prefs={mail.prefs} />
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">Tesla Fleet API</h2>
+        <p className="text-sm text-muted-foreground">
+          Vehicle data and commands, on demand only (no polling; the car is
+          never woken except by the Wake button). Setup steps are in the web
+          README.
+        </p>
+        {teslaError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {teslaError}
+          </p>
+        ) : null}
+        <TeslaSettingsForm tesla={tesla} />
+        <div className="flex flex-col gap-2 rounded-card border border-border p-3 text-sm">
+          <p className="font-semibold">Values for developer.tesla.com</p>
+          {tesla.siteUrl ? (
+            <>
+              <p>Allowed origin</p>
+              <Copyable value={new URL(tesla.siteUrl).origin} />
+              <p>Allowed redirect URI</p>
+              <Copyable value={tesla.redirectUri} />
+              <p>Public key URL (served by this site)</p>
+              <Copyable value={tesla.publicKeyUrl} />
+              <p>Scopes</p>
+              <Copyable value={SCOPES.join(" ")} />
+            </>
+          ) : (
+            <p className="text-muted-foreground">
+              PUBLIC_URL is not set, so the domain and redirect URI are unknown.
+            </p>
+          )}
+        </div>
+        <h3 className="font-semibold">1. Key pair</h3>
+        <p className="text-sm text-muted-foreground">
+          {teslaRow?.publicKeyPem
+            ? `EC prime256v1 key created ${formatCarTime(teslaRow.keyCreatedAt ?? new Date())} UTC; the public half is served at /.well-known/appspecific/com.tesla.3p.public-key.pem.`
+            : "No key pair yet (Register also creates one)."}
+        </p>
+        <TeslaKeyForm hasKey={Boolean(teslaRow?.publicKeyPem)} />
+        <h3 className="font-semibold">2. Register the domain</h3>
+        <p className="text-sm text-muted-foreground">
+          {teslaRow?.partnerRegisteredAt
+            ? `Registered ${teslaRow.partnerDomain} on ${formatCarTime(teslaRow.partnerRegisteredAt)} UTC (region ${tesla.region.toUpperCase()}).`
+            : "Not registered yet."}
+        </p>
+        <TeslaRegisterForm />
+        <h3 className="font-semibold">3. Account</h3>
+        <p className="text-sm text-muted-foreground">
+          {teslaRow?.refreshTokenSealed
+            ? `Connected ${teslaRow.connectedAt ? formatCarTime(teslaRow.connectedAt) + " UTC" : ""}.`
+            : "Not connected."}
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <a
+            href="/api/tesla/connect"
+            className="inline-flex min-h-11 items-center rounded-card border border-border px-4 font-semibold"
+          >
+            {teslaRow?.refreshTokenSealed
+              ? "Reconnect Tesla account"
+              : "Connect Tesla account"}
+          </a>
+          {teslaRow?.refreshTokenSealed ? (
+            <form action={disconnectTesla}>
+              <Button type="submit" variant="destructive-soft" size="lg">
+                Disconnect
+              </Button>
+            </form>
+          ) : null}
+        </div>
       </section>
 
       <section className="flex flex-col gap-2">

@@ -36,6 +36,12 @@ export default async function AppLayout({
           Events
         </Link>
         <Link
+          href="/vehicles"
+          className="inline-flex min-h-11 items-center px-2"
+        >
+          Vehicles
+        </Link>
+        <Link
           href="/settings"
           className="inline-flex min-h-11 items-center px-2"
         >
