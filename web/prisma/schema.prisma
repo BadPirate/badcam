@@ -160,3 +160,37 @@ model NotificationSettings {
   alertOfflineHours  Int       @default(24)
   updatedAt          DateTime  @updatedAt
 }
+
+// One row (id "singleton"): the Tesla Fleet API connection. A null client id,
+// secret or region means "use the environment". Every secret (client secret,
+// private key, tokens) is sealed with SETTINGS_SECRET_KEY, never stored in clear.
+model TeslaSettings {
+  id                  String    @id
+  clientId            String?   @db.VarChar(255)
+  clientSecretSealed  String?   @db.Text
+  region              String?   @db.VarChar(8)
+  publicKeyPem        String?   @db.Text
+  privateKeySealed    String?   @db.Text
+  keyCreatedAt        DateTime?
+  partnerDomain       String?   @db.VarChar(255) // domain last registered
+  partnerRegisteredAt DateTime?
+  accessTokenSealed   String?   @db.Text
+  refreshTokenSealed  String?   @db.Text
+  tokenExpiresAt      DateTime?
+  tokenScope          String?   @db.VarChar(500)
+  connectedAt         DateTime?
+  updatedAt           DateTime  @updatedAt
+}
+
+// Last known state and data of each vehicle, fetched on demand only.
+model TeslaVehicle {
+  id          String    @id @default(cuid())
+  vin         String    @unique @db.VarChar(17)
+  displayName String?   @db.VarChar(120)
+  state       String?   @db.VarChar(16) // online, asleep or offline, from the list call
+  stateAt     DateTime?
+  dataJson    String?   @db.MediumText // last vehicle_data response
+  dataAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}

@@ -36,6 +36,9 @@ services:
       NOTIFY_TO: "${NOTIFY_TO:-}"
       PUBLIC_URL: "${PUBLIC_URL:-}"
       SETTINGS_SECRET_KEY: "${SETTINGS_SECRET_KEY:-}"
+      TESLA_CLIENT_ID: "${TESLA_CLIENT_ID:-}"
+      TESLA_CLIENT_SECRET: "${TESLA_CLIENT_SECRET:-}"
+      TESLA_REGION: "${TESLA_REGION:-}"
     volumes:
       - badcam-data:/data
     expose:
