@@ -15,6 +15,23 @@ export const SIGNED_MESSAGE =
 
 type Json = Record<string, unknown>
 
+/**
+ * 421: the Tesla account lives in another region than the one set here. That
+ * is the account's region, not where the car is (a US account with a car in
+ * the Netherlands is NA). Tesla names the right base URL in the error.
+ */
+function wrongRegion(text: string): FleetError {
+  const match = /fleet-api\.prd\.([a-z]+)\.vn\.cloud\.tesla\.com/i.exec(text)
+  const region = match ? match[1].toUpperCase() : null
+  const which = region ? `the ${region} region` : "another region"
+  const set = region ? `set Region to ${region}` : "change Region"
+  return new FleetError(
+    "wrong_region",
+    421,
+    `Your Tesla account is in ${which}. In Settings, ${set}, press Register with Tesla, then Reconnect Tesla account.`,
+  )
+}
+
 /** Maps a failed Fleet API answer to an error with a message fit to show. */
 export function mapError(
   status: number,
@@ -52,6 +69,7 @@ export function mapError(
       status,
       "Tesla refused this (403). Check the granted scopes and that the account owns the car.",
     )
+  if (status === 421) return wrongRegion(text)
   if (status === 429)
     return new FleetError(
       "rate_limited",

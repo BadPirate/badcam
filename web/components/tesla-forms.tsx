@@ -81,10 +81,13 @@ export function TeslaSettingsForm({
       <Field
         label="Region"
         htmlFor="region"
-        hint={`Currently ${tesla.region.toUpperCase()} (${tesla.sources.region}). The Netherlands is EU.`}
+        hint={`Currently ${tesla.region.toUpperCase()} (${tesla.sources.region}). The Tesla account's region, not the car's: an account made in the US is NA even with the car in Europe. After changing it, Register and Reconnect.`}
         error={state.errors.region}
       >
         <Select
+          // Remount on a saved change: the form reset after Save would
+          // otherwise show the old default while a new region is stored.
+          key={`${tesla.sources.region}:${tesla.region}`}
           id="region"
           name="region"
           defaultValue={tesla.sources.region === "custom" ? tesla.region : ""}

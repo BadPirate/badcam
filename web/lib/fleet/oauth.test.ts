@@ -91,6 +91,24 @@ describe("callback", () => {
     expect(box.open(mem.row.refreshTokenSealed!)).toBe("ref-1")
   })
 
+  it("records when the account was connected, also over an existing row", async () => {
+    const mem = memoryStore({ refreshTokenSealed: null })
+    const { fetcher } = scriptedFetch([
+      [
+        200,
+        { access_token: "acc-1", refresh_token: "ref-1", expires_in: 28800 },
+      ],
+    ])
+    const now = new Date("2026-12-08T19:41:00Z")
+    const r = await completeCallback({
+      ...args({ store: mem.store, fetcher }),
+      now,
+    })
+    expect(r).toEqual({ ok: true })
+    expect(mem.saves).toHaveLength(1)
+    expect(mem.saves[0].connectedAt).toEqual(now)
+  })
+
   it("reports a Tesla error without echoing secrets", async () => {
     const mem = memoryStore()
     const { fetcher } = scriptedFetch([
@@ -159,6 +177,8 @@ describe("token refresh and rotation", () => {
     expect(box.open(mem.row.refreshTokenSealed!)).toBe("ref-new")
     expect(box.open(mem.row.accessTokenSealed!)).toBe("acc-new")
     expect(mem.row.tokenExpiresAt!.getTime()).toBe(NOW.getTime() + 28_800_000)
+    // a refresh is not a new connection
+    expect(mem.saves[0].connectedAt).toBeUndefined()
     // the next call uses the stored token, no second refresh
     expect(await getAccessToken(deps(mem, fetcher))).toBe("acc-new")
     expect(calls).toHaveLength(1)

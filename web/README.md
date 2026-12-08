@@ -29,27 +29,27 @@ Checks: `pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm b
 
 ## Environment
 
-| Variable                                                          | Default     | Meaning                                                                                                      |
-| ----------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`                                                    | required    | `mysql://user:password@host:3306/database`                                                                   |
-| `OWNER_PASSWORD`                                                  | required    | the one viewer password, at least 12 characters                                                              |
-| `SESSION_SECRET`                                                  | required    | signs the session cookie, at least 32 characters (`openssl rand -base64 48`)                                 |
-| `DATA_DIR`                                                        | `/data`     | clips live here (one volume)                                                                                 |
-| `RETAIN_SENTRY_DAYS` / `RETAIN_SAVED_DAYS` / `RETAIN_RECENT_DAYS` | 90 / 0 / 7  | delete an event this long after it started; 0 keeps forever                                                  |
-| `RETAIN_ORIGINALS_DAYS`                                           | 14          | delete the original clips this long after a successful stitch; 0 keeps them                                  |
-| `MIN_FREE_GB`                                                     | 5           | the disk guard frees space below this; uploads get 507 below 1 GiB                                           |
-| `STITCH_FPS` / `STITCH_CRF`                                       | 24 / 26     | output frame rate and quality                                                                                |
-| `STITCH_MIRROR`                                                   | `none`      | `back` or `rear_all` flips rear-facing cameras                                                               |
-| `HIGHLIGHT`                                                       | `false`     | also make a motion-only highlight video                                                                      |
-| `FONT_FILE`                                                       | DejaVu Sans | font for the labels                                                                                          |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE`                         | unset       | mail server; `SMTP_SECURE=true` for implicit TLS (port 465)                                                  |
-| `SMTP_USER` / `SMTP_PASSWORD`                                     | unset       | credentials (used only when both are set)                                                                    |
-| `SMTP_FROM` / `SMTP_REPLY_TO`                                     | user        | sender, e.g. `Badcam <badcam@example.com>`, and an optional reply-to                                         |
-| `NOTIFY_TO`                                                       | unset       | default recipients, comma-separated                                                                          |
-| `PUBLIC_URL`                                                      | unset       | base URL for links in mail, e.g. `https://badcam.example.com`                                                |
-| `SETTINGS_SECRET_KEY`                                             | unset       | base64 of 32 bytes (`openssl rand -base64 32`); seals the stored SMTP password, Tesla secret, key and tokens |
-| `TESLA_CLIENT_ID` / `TESLA_CLIENT_SECRET`                         | unset       | Tesla Fleet API app credentials (see Tesla Fleet API); overridable in Settings                               |
-| `TESLA_REGION`                                                    | `eu`        | `eu` or `na` (the Netherlands is EU)                                                                         |
+| Variable                                                          | Default     | Meaning                                                                                                         |
+| ----------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                    | required    | `mysql://user:password@host:3306/database`                                                                      |
+| `OWNER_PASSWORD`                                                  | required    | the one viewer password, at least 12 characters                                                                 |
+| `SESSION_SECRET`                                                  | required    | signs the session cookie, at least 32 characters (`openssl rand -base64 48`)                                    |
+| `DATA_DIR`                                                        | `/data`     | clips live here (one volume)                                                                                    |
+| `RETAIN_SENTRY_DAYS` / `RETAIN_SAVED_DAYS` / `RETAIN_RECENT_DAYS` | 90 / 0 / 7  | delete an event this long after it started; 0 keeps forever                                                     |
+| `RETAIN_ORIGINALS_DAYS`                                           | 14          | delete the original clips this long after a successful stitch; 0 keeps them                                     |
+| `MIN_FREE_GB`                                                     | 5           | the disk guard frees space below this; uploads get 507 below 1 GiB                                              |
+| `STITCH_FPS` / `STITCH_CRF`                                       | 24 / 26     | output frame rate and quality                                                                                   |
+| `STITCH_MIRROR`                                                   | `none`      | `back` or `rear_all` flips rear-facing cameras                                                                  |
+| `HIGHLIGHT`                                                       | `false`     | also make a motion-only highlight video                                                                         |
+| `FONT_FILE`                                                       | DejaVu Sans | font for the labels                                                                                             |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE`                         | unset       | mail server; `SMTP_SECURE=true` for implicit TLS (port 465)                                                     |
+| `SMTP_USER` / `SMTP_PASSWORD`                                     | unset       | credentials (used only when both are set)                                                                       |
+| `SMTP_FROM` / `SMTP_REPLY_TO`                                     | user        | sender, e.g. `Badcam <badcam@example.com>`, and an optional reply-to                                            |
+| `NOTIFY_TO`                                                       | unset       | default recipients, comma-separated                                                                             |
+| `PUBLIC_URL`                                                      | unset       | base URL for links in mail, e.g. `https://badcam.example.com`                                                   |
+| `SETTINGS_SECRET_KEY`                                             | unset       | base64 of 32 bytes (`openssl rand -base64 32`); seals the stored SMTP password, Tesla secret, key and tokens    |
+| `TESLA_CLIENT_ID` / `TESLA_CLIENT_SECRET`                         | unset       | Tesla Fleet API app credentials (see Tesla Fleet API); overridable in Settings                                  |
+| `TESLA_REGION`                                                    | `eu`        | `eu` or `na`: the Tesla account's region, not the car's (a US-made account is `na` even with the car in Europe) |
 
 The app refuses to start in production when a secret is missing or short, the database schema is behind the build, or `DATA_DIR` is not writable.
 
@@ -72,7 +72,7 @@ Secrets (client secret, private key, tokens) are stored sealed with `SETTINGS_SE
 One-time setup (only the owner can do these):
 
 1. Set `PUBLIC_URL` (for example `https://badcam.example.com`; it must be reachable from the internet over HTTPS) and `SETTINGS_SECRET_KEY`, deploy, and sign in.
-2. On [developer.tesla.com](https://developer.tesla.com) create an application (Dashboard > Create application; it is free for personal use). Origin / allowed origin: `https://<your domain>`. Redirect URI: `https://<your domain>/api/tesla/callback`. Scopes: `openid`, `offline_access`, `vehicle_device_data`, `vehicle_location`, `vehicle_cmds`, `vehicle_charging_cmds`. Copy the client id and secret into Settings > Tesla Fleet API (or `TESLA_CLIENT_ID`, `TESLA_CLIENT_SECRET`, `TESLA_REGION=eu`).
+2. On [developer.tesla.com](https://developer.tesla.com) create an application (Dashboard > Create application; it is free for personal use). Origin / allowed origin: `https://<your domain>`. Redirect URI: `https://<your domain>/api/tesla/callback`. Scopes: `openid`, `offline_access`, `vehicle_device_data`, `vehicle_location`, `vehicle_cmds`, `vehicle_charging_cmds`. Copy the client id and secret into Settings > Tesla Fleet API (or `TESLA_CLIENT_ID`, `TESLA_CLIENT_SECRET`, `TESLA_REGION`). The region is where the Tesla account lives, not where the car is: an account made in the US is NA even with the car in the Netherlands. If Refresh vehicle list says the account is in another region (Tesla's HTTP 421), set Region to that one, press Register with Tesla again and Reconnect Tesla account (the token is issued for one region). The developer.tesla.com dashboard asks you to turn on multi-factor authentication on the Tesla account first.
 3. Settings > Generate key pair (or just press Register; it creates one). The public key is then served, without sign-in, at `https://<your domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`. Open it in a browser to check.
 4. Settings > Register with Tesla. This gets a partner token and registers your domain in the EU region. Registration must be repeated per region and after changing the domain.
 5. Settings > Connect Tesla account, sign in with the Tesla account that owns the car and grant all scopes. Tokens refresh automatically (refresh tokens rotate; the new one is stored every time) and last about 3 months of non-use.
