@@ -54,11 +54,13 @@ export type TokenRow = {
   refreshTokenSealed: string | null
   tokenExpiresAt: Date | null
   tokenScope: string | null
+  /** Set only when the owner granted access (the callback), not on a refresh. */
+  connectedAt?: Date
 }
 
 export type TokenStore = {
   read(): Promise<TokenRow>
-  /** Replaces the stored tokens (and sets connectedAt when new). */
+  /** Replaces the stored tokens, and connectedAt when the row carries it. */
   save(row: TokenRow): Promise<void>
   clear(): Promise<void>
 }
@@ -197,6 +199,7 @@ export async function saveTokens(
   store: TokenStore,
   source: Source,
   tokens: Tokens,
+  connectedAt?: Date,
 ): Promise<void> {
   const box = secretBox(source)
   await store.save({
@@ -204,6 +207,7 @@ export async function saveTokens(
     refreshTokenSealed: box.seal(tokens.refreshToken),
     tokenExpiresAt: tokens.expiresAt,
     tokenScope: tokens.scope,
+    ...(connectedAt ? { connectedAt } : {}),
   })
 }
 

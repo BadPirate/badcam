@@ -54,7 +54,9 @@ export const tokenStore: TokenStore = {
   async save(row) {
     await db.teslaSettings.upsert({
       where: { id: ID },
-      create: { id: ID, ...row, connectedAt: new Date() },
+      // The settings row usually exists already (Save creates it), so the
+      // callback's connectedAt must go into the update too.
+      create: { id: ID, ...row, connectedAt: row.connectedAt ?? new Date() },
       update: row,
     })
   },

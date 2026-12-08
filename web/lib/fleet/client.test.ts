@@ -224,6 +224,26 @@ describe("data calls", () => {
     expect(calls[0].init.method).toBe("POST")
   })
 
+  it("maps 421 (account in another region) to wrong_region naming the region", async () => {
+    const { d } = await deps([
+      [
+        421,
+        {
+          error:
+            "user out of region, use base URL: https://fleet-api.prd.na.vn.cloud.tesla.com, see https://developer.tesla.com/docs/fleet-api/getting-started/regions-countries",
+        },
+      ],
+      [421, {}],
+    ])
+    const err = await listVehicles(d).catch((e) => e)
+    expect(err).toMatchObject({ kind: "wrong_region", status: 421 })
+    expect(err.message).toMatch(/set Region to NA/)
+    expect(err.message).toMatch(/Register with Tesla/)
+    const bare = await listVehicles(d).catch((e) => e)
+    expect(bare.kind).toBe("wrong_region")
+    expect(bare.message).toMatch(/another region/)
+  })
+
   it("apiCall maps 404", async () => {
     const { d } = await deps([[404, {}]])
     await expect(

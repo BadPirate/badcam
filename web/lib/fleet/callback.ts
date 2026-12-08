@@ -22,6 +22,7 @@ export async function completeCallback(args: {
   store: TokenStore
   source: Source
   fetcher?: Fetch
+  now?: Date
 }): Promise<CallbackResult> {
   const { params, tesla } = args
   if (!stateMatches(args.cookieState, params.get("state")))
@@ -37,8 +38,9 @@ export async function completeCallback(args: {
   if (!tesla.configured || !tesla.redirectUri)
     return { ok: false, error: "Client id, secret and PUBLIC_URL must be set." }
   try {
-    const tokens = await exchangeCode(tesla, code, args.fetcher)
-    await saveTokens(args.store, args.source, tokens)
+    const now = args.now ?? new Date()
+    const tokens = await exchangeCode(tesla, code, args.fetcher, now)
+    await saveTokens(args.store, args.source, tokens, now)
     return { ok: true }
   } catch (error) {
     return {
