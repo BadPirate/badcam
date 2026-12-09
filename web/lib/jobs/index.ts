@@ -8,6 +8,7 @@ import {
 
 import { db } from "../db"
 import { runNotifications } from "../mail/job"
+import { pruneConfirmations } from "../mcp/confirm"
 import { runDiskGuard, runRetention } from "../retention/run"
 import { drain } from "../stitch/queue"
 import { createJobRunStore } from "./store"
@@ -52,7 +53,11 @@ export const jobs: Job[] = [
     cron: "17 3 * * *",
     timezone: "Europe/Amsterdam",
     runKey: dailyRunKey,
-    run: runRetention,
+    run: async (now) => {
+      const outcome = await runRetention(now)
+      await pruneConfirmations(now)
+      return outcome
+    },
   },
   {
     // Retries failed event mails, sends the daily summary at its configured

@@ -43,12 +43,23 @@ export function isOwnerRequest(request: Request): boolean {
   return verifySessionToken(getEnv().sessionSecret, value)
 }
 
-/** For pages and server actions: redirects to /login without a valid cookie. */
-export async function requireOwner(): Promise<void> {
+/** For pages and server actions: whether this request carries a valid owner cookie. */
+export async function isOwner(): Promise<boolean> {
   const jar = await cookies()
-  if (
-    !verifySessionToken(getEnv().sessionSecret, jar.get(SESSION_COOKIE)?.value)
-  ) {
-    redirect("/login")
+  return verifySessionToken(
+    getEnv().sessionSecret,
+    jar.get(SESSION_COOKIE)?.value,
+  )
+}
+
+/**
+ * For pages and server actions: redirects to /login without a valid cookie,
+ * coming back to `returnTo` (a path on this site) after signing in.
+ */
+export async function requireOwner(returnTo?: string): Promise<void> {
+  if (!(await isOwner())) {
+    redirect(
+      returnTo ? `/login?next=${encodeURIComponent(returnTo)}` : "/login",
+    )
   }
 }

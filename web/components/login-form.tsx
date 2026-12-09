@@ -8,12 +8,22 @@ import { SubmitButton } from "@kaperkunde/ui/submit-button"
 
 import { login, type LoginState } from "@/app/login/actions"
 
-export function LoginForm() {
+export function LoginForm({
+  oauthQuery = null,
+  next = null,
+}: {
+  oauthQuery?: string | null
+  next?: string | null
+}) {
   const [state, action] = useActionState<LoginState, FormData>(login, {
     error: null,
   })
   return (
     <form action={action} className="flex flex-col gap-4">
+      {oauthQuery ? (
+        <input type="hidden" name="oauth_query" value={oauthQuery} />
+      ) : null}
+      {next ? <input type="hidden" name="next" value={next} /> : null}
       <Field label="Password" htmlFor="password">
         <Input
           id="password"

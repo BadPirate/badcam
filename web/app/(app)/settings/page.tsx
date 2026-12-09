@@ -11,6 +11,7 @@ import {
 } from "@kaperkunde/ui/table"
 
 import { AddDeviceForm } from "@/components/add-device-form"
+import { McpSettings } from "@/components/mcp-settings"
 import { db } from "@/lib/db"
 import { retentionPreview } from "@/lib/retention/run"
 import { getSettings } from "@/lib/settings"
@@ -251,6 +252,8 @@ export default async function SettingsPage({
           ) : null}
         </div>
       </section>
+
+      <McpSettings />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-lg font-semibold">Storage</h2>

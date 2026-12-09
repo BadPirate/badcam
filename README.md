@@ -5,7 +5,7 @@ Tesla Sentry and dashcam footage, uploaded from the car and watched from anywher
 Two parts:
 
 - **`usb-badcam/`**: a Raspberry Pi Zero W that presents a USB drive to the car, then uploads and deletes clips over Wi-Fi when the car stops powering it. See [usb-badcam/README.md](usb-badcam/README.md).
-- **`web/`**: a Next.js app that receives the clips, stitches the four cameras into one 2x2 video per event, and serves an owner-only viewer. See [web/README.md](web/README.md).
+- **`web/`**: a Next.js app that receives the clips, stitches the four cameras into one 2x2 video per event, and serves an owner-only viewer and an MCP server for assistants ([web/README.md](web/README.md#mcp-server)). See [web/README.md](web/README.md).
 
 ## Architecture
 
