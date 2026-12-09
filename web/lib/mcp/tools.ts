@@ -33,6 +33,7 @@ import {
   type ConfirmStore,
 } from "./confirm"
 import { SCOPE, type McpScope } from "./scopes"
+import type { ClientSettingStore } from "./settings"
 
 /** Who is calling: the owner, through one connected client. */
 export type McpCaller = {
@@ -49,6 +50,7 @@ export type McpApp = {
   vehicles: VehicleService
   badcam: BadcamReader
   confirmations: ConfirmStore
+  settings: ClientSettingStore
   now?: () => Date
   /** How long a check on a confirmation holds the call; OWNER_WAIT_MS. */
   ownerWaitMs?: number
@@ -173,7 +175,9 @@ async function command(
 }
 
 /**
- * The owner's OK, then the command. The first call files a request and hands
+ * The owner's OK, then the command. When the owner has turned badcam's
+ * confirmation off for this client, the command runs at once: the scope was
+ * already checked and approval is left to the connected app. Otherwise the first call files a request and hands
  * back its link; a call with the request's id waits a while for the owner's
  * answer, then sends the command once.
  */
@@ -185,6 +189,7 @@ async function withOwnerOk(
   run: () => Promise<Outcome>,
 ): Promise<Outcome> {
   const { app } = ctx
+  if (!(await app.settings.requireConfirm(app.caller.clientId))) return run()
   const words = ACTION_WORDS[action].toLowerCase()
   const name = vehicle.displayName ?? "the car"
   const ask = (id: string, again: boolean) => {
@@ -564,7 +569,7 @@ const unlockVehicle = scoped(SCOPE.vehicleUnlock, {
   name: "unlock_vehicle",
   title: "Unlock the car",
   description:
-    "Use this when the owner wants the car unlocked. The owner approves each unlock on badcam first: the first call answers with a link for them, and a second call with the confirmation id unlocks once they have approved.",
+    "Use this when the owner wants the car unlocked. The owner may have to approve each unlock on badcam first: then the first call answers with a link for them, and a second call with the confirmation id unlocks once they have approved. If the answer is not a link, it has already been done.",
   input: z.object({ vehicle_id: vehicleId, confirmation }),
   annotations: destructive,
   async run({ vehicle_id, confirmation: id }, ctx) {
@@ -582,7 +587,7 @@ const openTrunk = scoped(SCOPE.vehicleUnlock, {
   name: "open_trunk",
   title: "Open the trunk",
   description:
-    "Use this when the owner wants the rear trunk opened. On a car with a powered trunk the same command closes an open trunk. The owner approves it on badcam first: the first call answers with a link for them, and a second call with the confirmation id opens it once they have approved.",
+    "Use this when the owner wants the rear trunk opened. On a car with a powered trunk the same command closes an open trunk. The owner may have to approve it on badcam first: then the first call answers with a link for them, and a second call with the confirmation id opens it once they have approved. If the answer is not a link, it has already been done.",
   input: z.object({ vehicle_id: vehicleId, confirmation }),
   annotations: destructive,
   async run({ vehicle_id, confirmation: id }, ctx) {
@@ -604,7 +609,7 @@ const openFrunk = scoped(SCOPE.vehicleUnlock, {
   name: "open_frunk",
   title: "Open the frunk",
   description:
-    "Use this when the owner wants the front trunk (frunk) opened. It cannot be closed remotely. The owner approves it on badcam first: the first call answers with a link for them, and a second call with the confirmation id opens it once they have approved.",
+    "Use this when the owner wants the front trunk (frunk) opened. It cannot be closed remotely. The owner may have to approve it on badcam first: then the first call answers with a link for them, and a second call with the confirmation id opens it once they have approved. If the answer is not a link, it has already been done.",
   input: z.object({ vehicle_id: vehicleId, confirmation }),
   annotations: destructive,
   async run({ vehicle_id, confirmation: id }, ctx) {

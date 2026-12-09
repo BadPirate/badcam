@@ -2,7 +2,10 @@ import { Badge } from "@kaperkunde/ui/badge"
 import { Button } from "@kaperkunde/ui/button"
 import { CopyableValue } from "@kaperkunde/ui/copy-button"
 
-import { disconnectApp } from "@/app/(app)/settings/mcp-actions"
+import {
+  disconnectApp,
+  setClientConfirm,
+} from "@/app/(app)/settings/mcp-actions"
 import { siteMcpUrls } from "@/lib/auth/oauth"
 import { formatCarTime } from "@/lib/format"
 import { listConnections } from "@/lib/mcp/connections"
@@ -54,6 +57,29 @@ export async function McpSettings() {
                       </Badge>
                     ))}
                   </span>
+                  {c.scopes.includes(SCOPE.vehicleUnlock) && (
+                    <form
+                      action={setClientConfirm}
+                      className="flex w-full flex-col gap-1"
+                    >
+                      <input type="hidden" name="clientId" value={c.clientId} />
+                      <input
+                        type="hidden"
+                        name="requireConfirm"
+                        value={c.requireConfirm ? "false" : "true"}
+                      />
+                      <span className="text-sm">
+                        Ask me on this site before unlock, trunk or frunk:{" "}
+                        <strong>{c.requireConfirm ? "On" : "Off"}</strong>
+                      </span>
+                      <span className="text-sm text-muted-foreground">
+                        Turning it off leaves approval to the connected app.
+                      </span>
+                      <Button type="submit" variant="secondary" size="lg">
+                        {c.requireConfirm ? "Turn off" : "Turn on"}
+                      </Button>
+                    </form>
+                  )}
                   <form action={disconnectApp}>
                     <input type="hidden" name="clientId" value={c.clientId} />
                     <Button type="submit" variant="destructive-soft" size="lg">

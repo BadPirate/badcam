@@ -6,6 +6,7 @@ import { memoryStore, scriptedFetch, SOURCE, TESLA } from "../fleet/testing"
 import type { BadcamReader, DeviceRow, EventRow } from "./badcam"
 import { CONFIRM_TTL_MS, type Confirmation, type ConfirmStore } from "./confirm"
 import { MCP_SCOPES } from "./scopes"
+import { memoryClientSettings } from "./settings"
 import type { McpApp, McpCaller } from "./tools"
 
 export const NOW = new Date("2026-12-09T12:00:00Z")
@@ -136,6 +137,7 @@ export function fakeApp({
   let tokensSaved = false
   const counts = new Map<string, number>()
   const confirmations = memoryConfirmStore()
+  const settings = memoryClientSettings()
   const badcam: BadcamReader = {
     devices: async () => devices,
     events: async ({ kind, starredOnly, limit }) =>
@@ -151,6 +153,7 @@ export function fakeApp({
     ownerWaitMs: 30,
     badcam,
     confirmations: confirmations.store,
+    settings: settings.store,
     vehicles: vehicleService({
       now: () => NOW,
       rateLimit: (key, { max }) => {
@@ -217,5 +220,5 @@ export function fakeApp({
       },
     }),
   }
-  return { app, calls: tesla.calls, rows, confirmations }
+  return { app, calls: tesla.calls, rows, confirmations, settings }
 }

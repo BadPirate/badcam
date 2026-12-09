@@ -48,7 +48,7 @@ export const SCOPE_INFO: readonly ScopeInfo[] = [
     scope: SCOPE.vehicleUnlock,
     label: "Unlock your Tesla and open the trunk or frunk",
     caption:
-      "Each time, you confirm on this site first: the app gets a link and nothing opens until you approve it.",
+      "By default you confirm on this site first: the app gets a link and nothing opens until you approve it. You can change this per app under Settings.",
   },
   {
     scope: "offline_access",
