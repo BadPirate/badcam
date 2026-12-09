@@ -121,7 +121,7 @@ CREATE TABLE `auth_oauth_client` (
 -- CreateTable
 CREATE TABLE `auth_oauth_resource` (
     `id` VARCHAR(191) NOT NULL,
-    `identifier` VARCHAR(512) NOT NULL,
+    `identifier` VARCHAR(255) NOT NULL,
     `name` TEXT NOT NULL,
     `accessTokenTtl` INTEGER NULL,
     `refreshTokenTtl` INTEGER NULL,
@@ -144,7 +144,7 @@ CREATE TABLE `auth_oauth_resource` (
 CREATE TABLE `auth_oauth_client_resource` (
     `id` VARCHAR(191) NOT NULL,
     `clientId` VARCHAR(512) NOT NULL,
-    `resourceId` VARCHAR(512) NOT NULL,
+    `resourceId` VARCHAR(255) NOT NULL,
     `metadata` TEXT NULL,
     `createdAt` DATETIME(3) NULL,
 

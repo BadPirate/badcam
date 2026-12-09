@@ -331,7 +331,7 @@ model OauthClient {
 
 model OauthResource {
   id                            String                @id
-  identifier                    String                @unique @db.VarChar(512)
+  identifier                    String                @unique @db.VarChar(255)
   name                          String                @db.Text
   accessTokenTtl                Int?
   refreshTokenTtl               Int?
@@ -354,7 +354,7 @@ model OauthClientResource {
   id            String        @id
   clientId      String        @db.VarChar(512)
   oauthclient   OauthClient   @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
-  resourceId    String        @db.VarChar(512)
+  resourceId    String        @db.VarChar(255)
   oauthresource OauthResource @relation(fields: [resourceId], references: [identifier], onDelete: Cascade)
   metadata      String?       @db.Text
   createdAt     DateTime?
