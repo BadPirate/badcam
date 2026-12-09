@@ -29,27 +29,27 @@ Checks: `pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm b
 
 ## Environment
 
-| Variable                                                          | Default     | Meaning                                                                                                         |
-| ----------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                    | required    | `mysql://user:password@host:3306/database`                                                                      |
-| `OWNER_PASSWORD`                                                  | required    | the one viewer password, at least 12 characters                                                                 |
-| `SESSION_SECRET`                                                  | required    | signs the session cookie, at least 32 characters (`openssl rand -base64 48`)                                    |
-| `DATA_DIR`                                                        | `/data`     | clips live here (one volume)                                                                                    |
-| `RETAIN_SENTRY_DAYS` / `RETAIN_SAVED_DAYS` / `RETAIN_RECENT_DAYS` | 90 / 0 / 7  | delete an event this long after it started; 0 keeps forever                                                     |
-| `RETAIN_ORIGINALS_DAYS`                                           | 14          | delete the original clips this long after a successful stitch; 0 keeps them                                     |
-| `MIN_FREE_GB`                                                     | 5           | the disk guard frees space below this; uploads get 507 below 1 GiB                                              |
-| `STITCH_FPS` / `STITCH_CRF`                                       | 24 / 26     | output frame rate and quality                                                                                   |
-| `STITCH_MIRROR`                                                   | `none`      | `back` or `rear_all` flips rear-facing cameras                                                                  |
-| `HIGHLIGHT`                                                       | `false`     | also make a motion-only highlight video                                                                         |
-| `FONT_FILE`                                                       | DejaVu Sans | font for the labels                                                                                             |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE`                         | unset       | mail server; `SMTP_SECURE=true` for implicit TLS (port 465)                                                     |
-| `SMTP_USER` / `SMTP_PASSWORD`                                     | unset       | credentials (used only when both are set)                                                                       |
-| `SMTP_FROM` / `SMTP_REPLY_TO`                                     | user        | sender, e.g. `Badcam <badcam@example.com>`, and an optional reply-to                                            |
-| `NOTIFY_TO`                                                       | unset       | default recipients, comma-separated                                                                             |
-| `PUBLIC_URL`                                                      | unset       | base URL for links in mail, e.g. `https://badcam.example.com`                                                   |
-| `SETTINGS_SECRET_KEY`                                             | unset       | base64 of 32 bytes (`openssl rand -base64 32`); seals the stored SMTP password, Tesla secret, key and tokens    |
-| `TESLA_CLIENT_ID` / `TESLA_CLIENT_SECRET`                         | unset       | Tesla Fleet API app credentials (see Tesla Fleet API); overridable in Settings                                  |
-| `TESLA_REGION`                                                    | `eu`        | `eu` or `na`: the Tesla account's region, not the car's (a US-made account is `na` even with the car in Europe) |
+| Variable                                                          | Default     | Meaning                                                                                                          |
+| ----------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                    | required    | `mysql://user:password@host:3306/database`                                                                       |
+| `OWNER_PASSWORD`                                                  | required    | the one viewer password, at least 12 characters                                                                  |
+| `SESSION_SECRET`                                                  | required    | signs the session cookie, at least 32 characters (`openssl rand -base64 48`)                                     |
+| `DATA_DIR`                                                        | `/data`     | clips live here (one volume)                                                                                     |
+| `RETAIN_SENTRY_DAYS` / `RETAIN_SAVED_DAYS` / `RETAIN_RECENT_DAYS` | 90 / 0 / 7  | delete an event this long after it started; 0 keeps forever                                                      |
+| `RETAIN_ORIGINALS_DAYS`                                           | 14          | delete the original clips this long after a successful stitch; 0 keeps them                                      |
+| `MIN_FREE_GB`                                                     | 5           | the disk guard frees space below this; uploads get 507 below 1 GiB                                               |
+| `STITCH_FPS` / `STITCH_CRF`                                       | 24 / 26     | output frame rate and quality                                                                                    |
+| `STITCH_MIRROR`                                                   | `none`      | `back` or `rear_all` flips rear-facing cameras                                                                   |
+| `HIGHLIGHT`                                                       | `false`     | also make a motion-only highlight video                                                                          |
+| `FONT_FILE`                                                       | DejaVu Sans | font for the labels                                                                                              |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE`                         | unset       | mail server; `SMTP_SECURE=true` for implicit TLS (port 465)                                                      |
+| `SMTP_USER` / `SMTP_PASSWORD`                                     | unset       | credentials (used only when both are set)                                                                        |
+| `SMTP_FROM` / `SMTP_REPLY_TO`                                     | user        | sender, e.g. `Badcam <badcam@example.com>`, and an optional reply-to                                             |
+| `NOTIFY_TO`                                                       | unset       | default recipients, comma-separated                                                                              |
+| `PUBLIC_URL`                                                      | unset       | base URL for links in mail and the Tesla and MCP setup, e.g. `https://badcam.example.com`; MCP is off without it |
+| `SETTINGS_SECRET_KEY`                                             | unset       | base64 of 32 bytes (`openssl rand -base64 32`); seals the stored SMTP password, Tesla secret, key and tokens     |
+| `TESLA_CLIENT_ID` / `TESLA_CLIENT_SECRET`                         | unset       | Tesla Fleet API app credentials (see Tesla Fleet API); overridable in Settings                                   |
+| `TESLA_REGION`                                                    | `eu`        | `eu` or `na`: the Tesla account's region, not the car's (a US-made account is `na` even with the car in Europe)  |
 
 The app refuses to start in production when a secret is missing or short, the database schema is behind the build, or `DATA_DIR` is not writable.
 
@@ -81,6 +81,26 @@ One-time setup (only the owner can do these):
 Pairing the virtual key (`https://tesla.com/_ak/<your domain>`, opened on a phone with the Tesla app) is not needed for a pre-2021 Model S/X with REST commands. It is only needed for newer cars, which also need a signed-command proxy that this app does not include yet.
 
 Disconnect removes the stored tokens here; it does not revoke the grant at Tesla (do that at `https://auth.tesla.com/user/revoke/consent`). Tokens, secrets and full VINs are never logged. Commands are rate limited (20 per minute, 3 wakes), and unlock and opening the trunk or frunk ask for confirmation.
+
+### MCP server
+
+badcam is an MCP server, so an assistant (Claude, an MCP gateway, any MCP client) can read your footage status and your Tesla and send it commands, for you only. Every install is its own server, for its own owner and car: there are no accounts, and the badcam password is the only login.
+
+Connect a client to `https://<your domain>/mcp` (Streamable HTTP; Settings > MCP server shows the address). It needs `PUBLIC_URL` set to that domain over HTTPS, and Tesla connected under Settings for the vehicle tools.
+
+On first connect the client finds the sign-in by itself (OAuth 2.1: the `WWW-Authenticate` challenge, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, dynamic client registration or a client metadata URL, PKCE). Your browser opens badcam's login page: enter the badcam password, then the consent page shows the app and what it asks for. Untick what you do not want it to have and press Approve. The app gets an access token for an hour and a refresh token (60 days, renewed with use). Settings > MCP server lists the connected apps; Disconnect takes an app's access away at once (every request checks the consent again).
+
+| Scope             | What it allows                                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `badcam:read`     | `list_events` (recent events, upload and stitch status, links to the site), `get_device_status` (the Pi's last ping)                                 |
+| `vehicle:read`    | `list_vehicles`, `get_vehicle_data` (the cached data with its age; `refresh` asks Tesla, never wakes the car)                                        |
+| `vehicle:command` | `wake_vehicle`, `set_climate`, `set_temperature`, `set_charge_limit`, `set_charging`, `set_sentry_mode`, `lock_vehicle`, `honk_horn`, `flash_lights` |
+| `vehicle:unlock`  | `unlock_vehicle`, `open_trunk`, `open_frunk`; each also needs your approval on the site every time (below)                                           |
+| `offline_access`  | a refresh token, so the app stays connected without signing in every hour                                                                            |
+
+A tool the token's scopes do not cover is not listed, and calling it answers 403 `insufficient_scope`, so the client can ask you for more. Unlock, trunk and frunk answer first with a link to `/confirm/<id>` on this site; open it (signed in), check the app and car, and approve. The app then calls again and the command is sent once; a request lapses after ten minutes. Honk and flash are marked destructive to the client but need no approval. Vehicle commands share the Vehicles page's limits (20 a minute, 3 wakes), and Tesla's errors come through as they read there (asleep, wrong region, signed commands required).
+
+How it is built: Better Auth (`lib/auth/oauth.ts`, via `@kaperkunde/auth`) is the OAuth server, with its tables (`auth_*`) in the same database; it holds exactly one user, the owner, and the login page starts its session only after checking `OWNER_PASSWORD` (`lib/auth/owner-bridge.ts`). Its secret is derived from `SESSION_SECRET`: changing that secret signs everyone out of MCP, and you must also empty `auth_jwks` (its signing keys are encrypted with it). The tools are in `lib/mcp/tools.ts` (`@kaperkunde/mcp`). Tokens, tool arguments and answers are never logged; the log has `[mcp]` lines with the tool, the outcome and the time.
 
 ## How it works
 

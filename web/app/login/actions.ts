@@ -2,13 +2,17 @@
 
 import { cookies, headers } from "next/headers"
 import { redirect } from "next/navigation"
+import { oauthRedirectFrom } from "@kaperkunde/auth/forms"
+import { isAuthorizeQuery, resumeAuthorizeUrl } from "@kaperkunde/mcp/next"
 import {
   checkRateLimit,
   clientIpFromHeaders,
   matchesSecret,
   refundRateLimit,
+  safeCallbackUrl,
 } from "@kaperkunde/security"
 
+import { getOAuthServer } from "@/lib/auth/oauth"
 import {
   SESSION_COOKIE,
   SESSION_SECONDS,
@@ -22,7 +26,8 @@ export async function login(
   _: LoginState,
   form: FormData,
 ): Promise<LoginState> {
-  const ip = clientIpFromHeaders(await headers())
+  const requestHeaders = await headers()
+  const ip = clientIpFromHeaders(requestHeaders)
   const key = `login:${ip}`
   const limit = checkRateLimit(key, { max: 5, windowMs: 900_000 })
   if (!limit.allowed) {
@@ -45,7 +50,30 @@ export async function login(
     path: "/",
     maxAge: SESSION_SECONDS,
   })
-  redirect("/")
+
+  // Signing in for an app that is connecting over MCP: the password is
+  // checked, so start the owner's OAuth session and carry the authorization on.
+  const oauthQuery = String(form.get("oauth_query") ?? "")
+  const server = getOAuthServer()
+  if (oauthQuery && isAuthorizeQuery(oauthQuery) && server) {
+    let next: string | null
+    try {
+      const data = await server.api.signInOwner({
+        body: { oauth_query: oauthQuery },
+        headers: requestHeaders,
+      })
+      next = oauthRedirectFrom(data) ?? resumeAuthorizeUrl(oauthQuery) ?? null
+    } catch {
+      console.error("[mcp] could not continue an authorization after sign-in")
+      return {
+        error:
+          "This request to connect an app has expired. Go back to the app and connect again.",
+      }
+    }
+    redirect(next ?? "/")
+  }
+
+  redirect(safeCallbackUrl(String(form.get("next") ?? ""), "/"))
 }
 
 export async function logout(): Promise<void> {
