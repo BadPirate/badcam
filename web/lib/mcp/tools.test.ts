@@ -524,3 +524,85 @@ describe("opening the car needs the owner's OK", () => {
     })
   })
 })
+
+describe("badcam's confirmation is set per client", () => {
+  const TOOLS_THAT_ASK = [
+    ["unlock_vehicle", "door_unlock"],
+    ["open_trunk", "actuate_trunk"],
+    ["open_frunk", "actuate_trunk"],
+  ] as const
+
+  it("is required when no setting was ever saved", async () => {
+    const { app, calls } = fakeApp()
+    const result = await callTool(app, "unlock_vehicle")
+    expect(result.structuredContent).toMatchObject({ reason: "confirm" })
+    expect(calls).toHaveLength(0)
+  })
+
+  it.each(TOOLS_THAT_ASK)(
+    "%s runs at once, without a link, when it is off",
+    async (tool, path) => {
+      const { app, calls, settings, confirmations } = fakeApp({
+        answers: [TESLA_OK],
+      })
+      await settings.store.setRequireConfirm("client-1", false)
+      const result = await callTool(app, tool)
+      expect(result.isError).toBeUndefined()
+      expect(value(result)).toMatchObject({ done: true })
+      expect(new URL(calls[0].url).pathname).toContain(`/command/${path}`)
+      expect(confirmations.rows.size).toBe(0)
+    },
+  )
+
+  it("still needs the vehicle:unlock scope when it is off", async () => {
+    const { app, calls, settings } = fakeApp({
+      caller: ownerCaller([SCOPE.vehicleCommand]),
+    })
+    await settings.store.setRequireConfirm("client-1", false)
+    const everything = (a: McpApp) => {
+      const server = new McpServer({ name: "t", version: "1" })
+      registerTools(server, TOOLS, {
+        app: a,
+        meta: { error: "badcam/error", notes: "badcam/notes" },
+      })
+      return server
+    }
+    for (const [tool] of TOOLS_THAT_ASK) {
+      const result = await callTool(app, tool, {}, everything)
+      expect(code(result)).toBe("insufficient_scope")
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  it("applies to one client only", async () => {
+    const a = fakeApp({ answers: [TESLA_OK] })
+    await a.settings.store.setRequireConfirm("client-1", false)
+    const other = ownerCaller()
+    const b = fakeApp({ caller: { ...other, clientId: "client-2" } })
+    // Same settings store, as in production: one table for every client.
+    b.app.settings = a.app.settings
+    const result = await callTool(b.app, "unlock_vehicle")
+    expect(result.structuredContent).toMatchObject({ reason: "confirm" })
+    expect(b.calls).toHaveLength(0)
+    expect((await callTool(a.app, "unlock_vehicle")).isError).toBeUndefined()
+  })
+
+  it("turns on again", async () => {
+    const { app, settings } = fakeApp()
+    await settings.store.setRequireConfirm("client-1", false)
+    await settings.store.setRequireConfirm("client-1", true)
+    const result = await callTool(app, "open_trunk")
+    expect(result.structuredContent).toMatchObject({ reason: "confirm" })
+  })
+
+  it("leaves honk and flash as they were", async () => {
+    const { app, calls, settings } = fakeApp({ answers: [TESLA_OK] })
+    await settings.store.setRequireConfirm("client-1", false)
+    expect((await callTool(app, "honk_horn")).isError).toBeUndefined()
+    expect(calls).toHaveLength(1)
+  })
+
+  it("keeps the instructions true either way", () => {
+    expect(INSTRUCTIONS).toContain("may need the owner's approval")
+  })
+})

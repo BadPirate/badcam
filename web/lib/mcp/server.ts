@@ -31,7 +31,7 @@ export const SERVER_INFO = { name: "badcam", version: "2.0.0" }
 
 export const INSTRUCTIONS = `badcam is one person's Tesla dashcam archive and car remote. Everything here acts for that owner only.
 - Vehicle tools never wake the car, except wake_vehicle. get_vehicle_data answers the cached copy with its age; pass refresh to ask Tesla for fresh data while the car is awake.
-- unlock_vehicle, open_trunk and open_frunk need the owner's approval each time: the first call answers with a link. ${OWNER_LINK_RULE} Once they say they approved, call the tool again with the confirmation id it gave.
+- unlock_vehicle, open_trunk and open_frunk may need the owner's approval on badcam each time: then the first call answers with a link; otherwise they just run. ${OWNER_LINK_RULE} If you were given a link, once they say they approved, call the tool again with the confirmation id it gave.
 - Event times are car-local, as the car wrote them.`
 
 const meta = metaKeys("badcam")

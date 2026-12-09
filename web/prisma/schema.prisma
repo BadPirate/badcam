@@ -467,3 +467,15 @@ model McpConfirmation {
   @@index([createdAt])
   @@map("mcp_confirmation")
 }
+
+// Per-OAuth-client settings for the MCP server, keyed by client id. A client
+// with no row has the defaults. requireConfirm: unlock_vehicle, open_trunk and
+// open_frunk wait for the owner's approval on /confirm/<id> (default true);
+// false leaves approval to the connected app.
+model McpClientSetting {
+  clientId       String   @id @db.VarChar(512)
+  requireConfirm Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+
+  @@map("mcp_client_setting")
+}

@@ -6,6 +6,7 @@ import { db } from "../db"
 import { vehicleService } from "../fleet/service"
 import { dbBadcamReader } from "./badcam"
 import { dbConfirmStore } from "./confirm"
+import { dbClientSettings } from "./settings"
 import { bearerVerifier, mcpRoute } from "./server"
 
 /** The scopes the owner still allows a client, or null once disconnected. */
@@ -60,6 +61,7 @@ export function liveMcpRoute(): ReturnType<typeof mcpRoute> | null {
       vehicles: vehicleService(),
       badcam: dbBadcamReader,
       confirmations: dbConfirmStore,
+      settings: dbClientSettings,
     }),
   })
   held = { server, route }
