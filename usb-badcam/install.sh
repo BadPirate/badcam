@@ -50,7 +50,7 @@ apt-get install -y exfatprogs dosfstools parted i2c-tools python3 util-linux
 say "installing code to $OPT"
 mkdir -p "$OPT"
 rm -rf "$OPT/badcam"
-cp -r "$HERE/badcam" "$OPT/badcam"
+cp -R "$HERE/badcam" "$OPT/badcam"
 find "$OPT/badcam" -name __pycache__ -prune -exec rm -rf {} +
 install -m 0755 "$HERE/system/gadget.sh" "$OPT/gadget.sh"
 cat > /usr/local/bin/badcam << 'WRAP'
