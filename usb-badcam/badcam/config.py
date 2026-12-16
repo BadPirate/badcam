@@ -33,6 +33,8 @@ class StorageCfg:
     size_gb: int = 40
     fs: str = "exfat"
     upload_recent: bool = False
+    archive_recent: bool = True  # keep RecentClips on the device (BadcamArchive/) and upload an hour only on request
+    archive_max_gb: float = 50  # oldest archived hours are deleted when the archive grows past this
     min_free_gb: float = 4
     settle_s: int = 120
     fsck: str = "auto"  # auto | always | never
@@ -193,6 +195,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("storage.size_gb must be at least 1")
     if st.min_free_gb < 0 or st.min_free_gb >= st.size_gb:
         p.append("storage.min_free_gb must be >= 0 and smaller than size_gb")
+    if st.archive_max_gb < 0:
+        p.append("storage.archive_max_gb must be >= 0")
     if st.fsck not in ("auto", "always", "never"):
         p.append("storage.fsck must be auto, always or never")
     if st.fsck_every_days < 0:

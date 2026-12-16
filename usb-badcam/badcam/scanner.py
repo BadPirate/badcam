@@ -30,6 +30,7 @@ class ScanFile:
     abs: Path
     size: int
     mtime: int
+    archive: bool = False  # lives in BadcamArchive/: never deleted by the uploader, the daemon does that
 
     @property
     def name(self) -> str:
@@ -46,6 +47,7 @@ class ScanEvent:
     name: str  # folder name, or YYYY-MM-DD_HH for RecentClips
     files: list[ScanFile] = field(default_factory=list)
     folder: Path | None = None
+    archive: bool = False  # an archived RecentClips hour the owner asked for: complete it like an event
 
     @property
     def key(self) -> str:
