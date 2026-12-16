@@ -568,8 +568,7 @@ const destructive = annotationsFor({
 const unlockVehicle = scoped(SCOPE.vehicleUnlock, {
   name: "unlock_vehicle",
   title: "Unlock the car",
-  description:
-    "Use this when the owner wants the car unlocked. The owner may have to approve each unlock on badcam first: then the first call answers with a link for them, and a second call with the confirmation id unlocks once they have approved. If the answer is not a link, it has already been done.",
+  description: "Use this when the owner wants the car unlocked.",
   input: z.object({ vehicle_id: vehicleId, confirmation }),
   annotations: destructive,
   async run({ vehicle_id, confirmation: id }, ctx) {
@@ -587,7 +586,7 @@ const openTrunk = scoped(SCOPE.vehicleUnlock, {
   name: "open_trunk",
   title: "Open the trunk",
   description:
-    "Use this when the owner wants the rear trunk opened. On a car with a powered trunk the same command closes an open trunk. The owner may have to approve it on badcam first: then the first call answers with a link for them, and a second call with the confirmation id opens it once they have approved. If the answer is not a link, it has already been done.",
+    "Use this when the owner wants the rear trunk opened. On a car with a powered trunk the same command closes an open trunk.",
   input: z.object({ vehicle_id: vehicleId, confirmation }),
   annotations: destructive,
   async run({ vehicle_id, confirmation: id }, ctx) {
@@ -609,7 +608,7 @@ const openFrunk = scoped(SCOPE.vehicleUnlock, {
   name: "open_frunk",
   title: "Open the frunk",
   description:
-    "Use this when the owner wants the front trunk (frunk) opened. It cannot be closed remotely. The owner may have to approve it on badcam first: then the first call answers with a link for them, and a second call with the confirmation id opens it once they have approved. If the answer is not a link, it has already been done.",
+    "Use this when the owner wants the front trunk (frunk) opened. It cannot be closed remotely.",
   input: z.object({ vehicle_id: vehicleId, confirmation }),
   annotations: destructive,
   async run({ vehicle_id, confirmation: id }, ctx) {

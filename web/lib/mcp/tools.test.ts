@@ -602,7 +602,14 @@ describe("badcam's confirmation is set per client", () => {
     expect(calls).toHaveLength(1)
   })
 
-  it("keeps the instructions true either way", () => {
-    expect(INSTRUCTIONS).toContain("may need the owner's approval")
+  it("does not warn about the confirmation up front", () => {
+    expect(INSTRUCTIONS).toContain(
+      "answers with a link, the owner must approve",
+    )
+    expect(INSTRUCTIONS).not.toContain("may need the owner's approval")
+    for (const tool of TOOLS.filter((t) =>
+      ["unlock_vehicle", "open_trunk", "open_frunk"].includes(t.name),
+    ))
+      expect(tool.description).not.toMatch(/approve/)
   })
 })
