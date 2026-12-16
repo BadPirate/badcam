@@ -45,7 +45,7 @@ say() { echo "==> $*"; }
 say "installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y exfatprogs dosfstools parted i2c-tools python3 util-linux
+apt-get install -y exfatprogs dosfstools parted i2c-tools python3 util-linux ffmpeg
 
 say "installing code to $OPT"
 mkdir -p "$OPT"

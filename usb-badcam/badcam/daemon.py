@@ -9,7 +9,7 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from . import __version__, log
+from . import __version__, archive, log
 from .config import Config
 from .platform import Platform
 from .power import PowerSource
@@ -506,6 +506,7 @@ class Daemon:
                 )
                 try:
                     stats = up.run(stable)
+                    self._archive_online(client, mount, up, writable=False)
                 except Interrupted as exc:
                     stats = up.stats
                     log.get().info("live cycle interrupted: %s", exc.reason)
@@ -611,6 +612,8 @@ class Daemon:
                 events = scan(mount, self.cfg.storage.upload_recent)
                 stats.deleted += self._delete_known(events)
                 events = scan(mount, self.cfg.storage.upload_recent)
+                if not brief:
+                    stats.deleted += self._archive_local(mount, stop_check)
                 client = None if brief else self._wait_network(stop_check)
                 if client is not None:
                     up = Uploader(
@@ -620,6 +623,7 @@ class Daemon:
                     up.stats.deleted = stats.deleted
                     try:
                         stats = up.run(events)
+                        self._archive_online(client, mount, up, writable=True)
                     except Interrupted as exc:
                         stats = up.stats
                         reason = exc.reason
@@ -684,6 +688,77 @@ class Daemon:
                     pass
         return n
 
+    # -- RecentClips archive ---------------------------------------------------------
+    def _archive_enabled(self) -> bool:
+        st = self.cfg.storage
+        return st.archive_recent and not st.upload_recent
+
+    def _archive_local(self, mount: Path, stop_check: Callable[[], str | None]) -> int:
+        """rw mount, car gone: move RecentClips into the archive, refresh the index, thumbnails, retention.
+        No settle delay here: the gadget is unbound, so nothing is being written to the image."""
+        if not self._archive_enabled():
+            return 0
+        n = 0
+        try:
+            n += archive.delete_uploaded(mount, self.db)
+            moved = archive.move_recent(mount)
+            found = archive.reconcile(self.db, mount)
+            if moved:
+                log.get().info("archive: moved RecentClips into %d hour(s): %s", len(moved), ", ".join(moved))
+            gone = archive.enforce_cap(mount, self.db, int(self.cfg.storage.archive_max_gb * 1024**3))
+            n += len(gone)
+            made = archive.make_thumbnails(self.db, {h: c for h, c in found.items() if h not in gone}, stop_check)
+            if made:
+                log.get().info("archive: %d thumbnail(s)", made)
+        except Exception as exc:  # the archive must never stop the Sentry/Saved upload
+            log.get().error("archive step failed: %s", exc)
+        return n
+
+    def _archive_online(self, client: ApiClient, mount: Path, up: Uploader, writable: bool) -> None:
+        """Report the index (+ thumbnails, hours still present) and upload the hours the owner asked for."""
+        if not self._archive_enabled():
+            return
+        if not self.db.archive_all() and self.db.get_meta("archive_reported") != "1":
+            return  # nothing archived yet: do not bother an older server
+        try:
+            requested = self._archive_report(client)
+            todo = [
+                k for k in requested
+                if archive.HOUR_RE.match(k) and (row := self.db.archive_get(k)) is not None and not row.uploaded
+            ]
+            for ev in archive.requested_events(mount, self.db, todo):
+                log.get().info("archive: uploading requested hour %s (%d files)", ev.name, len(ev.files))
+                if up.sync_event(ev):
+                    self.db.archive_mark([ev.name], "uploaded")
+                    if writable:
+                        archive.delete_hour(mount, self.db, ev.name)
+                        up.stats.deleted += 1
+        except (Interrupted, CycleAbort):
+            raise
+        except Exception as exc:
+            log.get().error("archive sync failed: %s", exc)
+
+    def _archive_report(self, client: ApiClient) -> list[str]:
+        requested: list[str] = []
+        for _ in range(25):
+            body, keys = archive.report_body(self.db)
+            r = client.archive(body)
+            if r.status == 404:
+                log.get().info("archive: server has no /api/v1/archive (older version); skipping")
+                return []
+            client._raise_common(r)
+            if r.status != 200:
+                log.get().warning("archive: report failed: HTTP %s", r.status)
+                return []
+            self.db.set_meta("archive_reported", "1")
+            known = [k for k in r.body.get("known", []) if k in keys]
+            self.db.archive_mark(known, "synced")
+            req = r.body.get("request", [])
+            requested = [k for k in req if isinstance(k, str)] if isinstance(req, list) else []
+            if not known:
+                break
+        return requested
+
     def _wait_network(self, stop_check: Callable[[], str | None]) -> ApiClient | None:
         waited = 0.0
         while True:
@@ -703,6 +778,12 @@ class Daemon:
         if self.p.free_bytes() >= floor:
             return 0
         n = 0
+        # The archived dashcam hours go first, oldest first: they are the least valuable footage.
+        for hour in archive.purge_for_space(mount, self.db, self.p.free_bytes, floor):
+            n += 1
+            log.get().warning("DATA LOSS: free space low, deleted archived hour %s", hour)
+        if self.p.free_bytes() >= floor:
+            return n
         events = [e for e in scan(mount) if e.kind == "SentryClips"]
         for ev in sorted(events, key=lambda e: e.name):  # oldest first
             if self.p.free_bytes() >= floor:

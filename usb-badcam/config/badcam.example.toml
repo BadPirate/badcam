@@ -21,7 +21,9 @@ priority = 10
 image = "/var/lib/badcam/cam.img"
 size_gb = 40             # 64 GB high-endurance card recommended
 fs = "exfat"             # exfat | vfat
-upload_recent = false    # RecentClips (rolling hour of driving) are not uploaded
+upload_recent = false    # true = upload every RecentClips file (slow over Wi-Fi); overrides archive_recent
+archive_recent = true    # keep the rolling dashcam in BadcamArchive/ on the image; the website can ask for an hour
+archive_max_gb = 50      # oldest archived hours are deleted when the archive grows past this
 min_free_gb = 4          # below this, detach and delete oldest SentryClips even if not uploaded
 fsck = "auto"            # auto: full fsck only if the dirty bit is set or fsck_every_days passed; always | never
 fsck_every_days = 30

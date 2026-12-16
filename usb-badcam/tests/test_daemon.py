@@ -255,6 +255,7 @@ def test_startup_unmounts_stale_and_binds_gadget(env):
 
 
 def test_recent_clips_only_when_enabled(env):
+    env.cfg.storage.archive_recent = False  # without the archive, RecentClips stay in place unless upload_recent
     env.build(events=0)
     (env.root / "TeslaCam/RecentClips/2026-11-22_10-00-00-front.mp4").write_bytes(b"x" * 200_000)
     env.daemon.startup()

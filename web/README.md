@@ -55,7 +55,7 @@ The app refuses to start in production when a secret is missing or short, the da
 
 ### Retention is edited on the website
 
-The five retention values (Sentry, saved and recent days, originals-after-stitch days, free-space floor) live in the database as a single settings row and are edited under Settings (owner only; whole numbers from 0, and 0 keeps forever or turns the rule off). The environment variables above only seed the row the first time it is read; after that the database wins. Settings also lists what the next nightly run would prune. Starred events are never pruned.
+The five retention values (Sentry, saved and recent days, originals-after-stitch days, free-space floor) live in the database as a single settings row and are edited under Settings (owner only; whole numbers from 0, and 0 keeps forever or turns the rule off). The environment variables above only seed the row the first time it is read; after that the database wins. Settings also lists what the next nightly run would prune. Starred events are never pruned. A RECENT hour that is still only on the device is pruned by the same age rule (its row is removed; the device keeps the files until its own retention deletes them).
 
 ### Email notifications
 

@@ -170,6 +170,11 @@ class ApiClient:
     def complete(self, kind: str, event: str, files: int) -> Result:
         return self._json("POST", "/api/v1/events/complete", {"kind": kind, "event": event, "files": files})
 
+    def archive(self, body: dict) -> Result:
+        """Report the archived RecentClips hours (index, thumbnails, hours still present); the answer lists
+        the hours the owner asked to have uploaded. An older server answers 404."""
+        return self._json("POST", "/api/v1/archive", body)
+
     @staticmethod
     def _raise_common(r: Result) -> None:
         if r.status == 401:
@@ -277,12 +282,13 @@ class Uploader:
                 ok = False
             if not ok:
                 all_recorded = False
-        if all_recorded and ev.kind != "RecentClips":
+        if all_recorded and (ev.kind != "RecentClips" or ev.archive):
             r = self.client.complete(ev.kind, ev.name, len(files))
             if r.status == 200:
                 self.stats.events_completed += 1
             elif r.status == 404:
                 log.get().warning("events/complete: unknown event %s", ev.key)
+                all_recorded = all_recorded and not ev.archive  # an archived hour is only done once confirmed
             else:
                 self.client._raise_common(r)
                 self.stats.errors += 1
@@ -318,7 +324,7 @@ class Uploader:
         return True
 
     def _done(self, f: ScanFile, sha: str, valid: bool, upload: bool) -> None:
-        if self.delete:
+        if self.delete and not f.archive:
             self.delete_if_unchanged(f)
 
     def delete_if_unchanged(self, f: ScanFile) -> bool:

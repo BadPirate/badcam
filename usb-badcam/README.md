@@ -46,7 +46,17 @@ States: `RECORDING` (car attached, drive visible), `LIVE_UPLOAD`, `DETACHED_WORK
 
 Only networks with `upload = true` count as "known"; a network with `upload = false` is usable for SSH only. A known network also needs `POST /api/v1/ping` to answer `accepting: true`.
 
-RecentClips (the rolling hour of driving) are not uploaded unless `storage.upload_recent = true`.
+### RecentClips archive (rolling dashcam)
+
+The car deletes RecentClips older than about an hour, and uploading every drive over Wi-Fi is too slow, so by default (`storage.archive_recent = true`) they are **kept on the device and uploaded only on request**:
+
+1. **Archive.** In a full detached cycle (never a brief eject, never while the gadget is bound) the Pi renames `TeslaCam/RecentClips/*.mp4` into `BadcamArchive/<YYYY-MM-DD_HH>/` inside `cam.img`. That is a rename on one filesystem: instant, no copy. The car ignores folders outside `TeslaCam`. Clips under 100 kB are left for the car to rotate. Nothing is being written while the gadget is down, so there is no settle delay.
+2. **Index.** Per hour the Pi records the minute range, cameras, clip count and bytes in `state.db` (table `archive`), and, if `ffmpeg` is installed, grabs **one** JPEG from a front-camera clip in the middle of the hour (fast seek, 480 px wide, 30 s timeout, no transcoding). Without ffmpeg only the metadata is sent. The index lives in `state.db`, so a cycle without network sends it later; an hour that gains clips is reported again.
+3. **Report.** Whenever a cycle has an upload network (live or detached) the Pi sends `POST /api/v1/archive` (see the top-level README) with the unsent hours plus the list of every hour still on the image, so the site can mark purged hours "no longer on the device". An older server answers 404; the Pi then just keeps the archive.
+4. **Upload on request.** The same answer lists the hours the owner asked for. They are uploaded through the normal file path (`RecentClips/<name>` files, then `events/complete` with `kind = RecentClips`). A live cycle reads them from the read-only mount; the hour is deleted from the archive once the server confirmed it, in the detached cycle (immediately when that is where the upload ran).
+5. **Retention.** Oldest hours go first: when the archive exceeds `storage.archive_max_gb` (default 50 GB, 0 = keep nothing), and when free space in the image is below `storage.min_free_gb`, archived hours are deleted before any un-uploaded SentryClips (logged as data loss). Requested-but-not-yet-uploaded hours are not exempt.
+
+`storage.upload_recent = true` keeps the old behaviour (upload every RecentClips file, no archive).
 
 ## Power sensing
 
@@ -68,7 +78,9 @@ See `config/badcam.example.toml` for every key with its default. Highlights:
 |---|---|---|
 | `server.url`, `server.token` | | Site origin and device token |
 | `storage.size_gb`, `storage.fs` | 40, `exfat` | Cam image size (set at install; never resized) and filesystem (`vfat` alternative) |
-| `storage.upload_recent` | false | Upload RecentClips |
+| `storage.upload_recent` | false | Upload every RecentClips file (disables the archive) |
+| `storage.archive_recent` | true | Keep RecentClips in `BadcamArchive/`, upload an hour only when the website asks |
+| `storage.archive_max_gb` | 50 | Archive size cap; oldest hours are deleted first |
 | `storage.min_free_gb` | 4 | Free-space floor |
 | `storage.settle_s` | 120 | Live mode: files unchanged this long |
 | `power.source` | `auto` | `auto` (USB link AND Vin >= `car_vin_min`; link only if the UPS is unreadable), `udc` (link only), `ups` (by Vin only) |

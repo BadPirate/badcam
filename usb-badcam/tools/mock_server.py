@@ -8,6 +8,7 @@ attributes on `MockState` (tests) or the --fault flags (CLI).
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -51,6 +52,12 @@ class MockState:
         self.invalid_substrings: list[str] = []  # files containing these answer valid:false
         self.max_chunk = MAX_CHUNK
         self.use_ffprobe = False
+        # archive (RecentClips kept on the device)
+        self.archive_supported = True  # False: answer 404 like an older server
+        self.archive_hours: dict[str, dict] = {}  # key -> reported hour (thumbnail kept as bytes)
+        self.archive_present: list[str] = []  # last "present" list
+        self.archive_requested: list[str] = []  # hours the "owner" asked for
+        self.archive_posts = 0
 
     def fpath(self, rel: str) -> Path:
         return self.files_dir / rel
@@ -143,14 +150,34 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"files": out})
         if path == "/api/v1/events/complete":
             kind, event = body.get("kind"), body.get("event")
-            if kind not in ("SentryClips", "SavedClips") or not isinstance(event, str):
+            if kind not in ("SentryClips", "SavedClips", "RecentClips") or not isinstance(event, str):
                 return self._send(400, {"error": "bad_request"})
-            prefix = f"{kind}/{event}/"
+            prefix = f"{kind}/{event}/" if kind != "RecentClips" else f"RecentClips/{event}"
             with st.lock:
                 if not any(p.startswith(prefix) for p in st.index):
                     return self._send(404, {"error": "unknown_event"})
                 st.completed.append(body)
+                if kind == "RecentClips" and event in st.archive_requested:
+                    st.archive_requested.remove(event)
             return self._send(200, {"ok": True, "queued": True})
+        if path == "/api/v1/archive":
+            if not st.archive_supported:
+                return self._send(404, {"error": "not_found"})
+            st.archive_posts += 1
+            hours = body.get("hours", [])
+            present = body.get("present")
+            if not isinstance(hours, list) or not isinstance(present, list):
+                return self._send(400, {"error": "bad_request"})
+            known = []
+            with st.lock:
+                for h in hours:
+                    thumb = h.pop("thumbnail", None)
+                    h["thumbnail_bytes"] = len(base64.b64decode(thumb)) if thumb else 0
+                    st.archive_hours[h["key"]] = h
+                    known.append(h["key"])
+                st.archive_present = present
+                request = [k for k in st.archive_requested if k in present]
+            return self._send(200, {"ok": True, "known": known, "request": request})
         self._drain()
         self._send(404, {"error": "not_found"})
 
