@@ -13,12 +13,18 @@ export async function POST(request: Request) {
 
   const body = await readJson(request)
   const kind =
-    body?.kind === "SentryClips" || body?.kind === "SavedClips"
+    body?.kind === "SentryClips" ||
+    body?.kind === "SavedClips" ||
+    body?.kind === "RecentClips"
       ? KINDS[body.kind]
       : null
+  // RecentClips are completed per archived hour (YYYY-MM-DD_HH).
+  const keyPattern =
+    kind === "RECENT"
+      ? /^\d{4}-\d{2}-\d{2}_\d{2}$/
+      : /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/
   const key =
-    typeof body?.event === "string" &&
-    /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$/.test(body.event)
+    typeof body?.event === "string" && keyPattern.test(body.event)
       ? body.event
       : null
   if (!kind || !key)
@@ -36,6 +42,7 @@ export async function POST(request: Request) {
     where: { id: event.id },
     data: {
       uploadComplete: true,
+      ...(event.archiveState ? { archiveState: null } : {}),
       ...(event.stitchStatus === "PENDING" || event.stitchStatus === "QUEUED"
         ? { stitchStatus: "QUEUED" as const, stitchError: null }
         : {}),

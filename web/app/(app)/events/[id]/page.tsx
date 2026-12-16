@@ -6,10 +6,17 @@ import { PageColumn, PageHeader } from "@kaperkunde/ui/page"
 import { AutoRefresh } from "@/components/auto-refresh"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { TriggerButton } from "@/components/trigger-button"
+import { archiveView } from "@/lib/archive"
 import { db } from "@/lib/db"
 import { formatBytes } from "@/lib/storage/disk"
 import { formatCarTime, formatDuration, prettyReason } from "@/lib/format"
-import { removeEvent, restitch, toggleStar } from "../actions"
+import {
+  cancelArchiveUpload,
+  removeEvent,
+  requestArchiveUpload,
+  restitch,
+  toggleStar,
+} from "../actions"
 
 export const dynamic = "force-dynamic"
 
@@ -37,6 +44,67 @@ export default async function EventPage({
     (c) => !c.fileDeleted && c.path.endsWith(".mp4"),
   )
   const bind = (fn: (id: string) => Promise<void>) => fn.bind(null, id)
+  const archive = archiveView(event.archiveState)
+  if (archive) {
+    const range =
+      event.endedAt && event.startedAt
+        ? `${formatCarTime(event.startedAt).slice(0, 16)} – ${formatCarTime(event.endedAt).slice(11, 16)}`
+        : formatCarTime(event.startedAt).slice(0, 16)
+    return (
+      <PageColumn width="narrow">
+        <PageHeader
+          back={{ href: "/", label: "Events" }}
+          title={`Dashcam ${formatCarTime(event.startedAt).slice(0, 13)}:00`}
+          description="Recorded on the device, not uploaded"
+        />
+        {event.archiveState === "REQUESTED" ? <AutoRefresh /> : null}
+        {event.hasPoster ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={`/media/${id}/poster.jpg`}
+            alt="Front camera, from this hour"
+            className="w-full rounded-card bg-muted"
+          />
+        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge variant={archive.variant}>{archive.label}</Badge>
+          <span className="text-sm text-muted-foreground">{archive.note}</span>
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Time (car clock)</dt>
+          <dd>{range}</dd>
+          <dt className="text-muted-foreground">Cameras</dt>
+          <dd>{event.archiveCameras?.replaceAll(",", ", ") || "unknown"}</dd>
+          <dt className="text-muted-foreground">Size on device</dt>
+          <dd>
+            {event.archiveBytes !== null
+              ? formatBytes(Number(event.archiveBytes))
+              : "unknown"}
+            {event.archiveClips !== null
+              ? ` (${event.archiveClips} clips)`
+              : ""}
+          </dd>
+        </dl>
+        <div className="flex flex-wrap items-center gap-3">
+          {archive.action === "request" ? (
+            <form action={bind(requestArchiveUpload)}>
+              <Button type="submit" size="lg">
+                Upload next time the car connects
+              </Button>
+            </form>
+          ) : null}
+          {archive.action === "cancel" ? (
+            <form action={bind(cancelArchiveUpload)}>
+              <Button type="submit" variant="secondary" size="lg">
+                Cancel upload request
+              </Button>
+            </form>
+          ) : null}
+          <DeleteDialog action={bind(removeEvent)} />
+        </div>
+      </PageColumn>
+    )
+  }
 
   return (
     <PageColumn width="narrow">

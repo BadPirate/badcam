@@ -4,6 +4,7 @@ import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 
 import { requireOwner } from "@/lib/auth/session"
+import { setArchiveRequested } from "@/lib/archive"
 import { db } from "@/lib/db"
 import { deleteEvent } from "@/lib/retention/run"
 import { drain, resetStitched } from "@/lib/stitch/queue"
@@ -44,4 +45,20 @@ export async function restitch(eventId: string): Promise<void> {
   })
   void drain()
   revalidatePath(`/events/${eventId}`)
+}
+
+/** Ask the device to upload an archived RecentClips hour at its next connection. */
+export async function requestArchiveUpload(eventId: string): Promise<void> {
+  await requireOwner()
+  await setArchiveRequested(eventId, true)
+  revalidatePath(`/events/${eventId}`)
+  revalidatePath("/")
+}
+
+/** Take the request back: the hour stays on the device. */
+export async function cancelArchiveUpload(eventId: string): Promise<void> {
+  await requireOwner()
+  await setArchiveRequested(eventId, false)
+  revalidatePath(`/events/${eventId}`)
+  revalidatePath("/")
 }

@@ -13,6 +13,14 @@ enum EventKind {
   RECENT
 }
 
+// A RECENT event that is not (fully) on the server: the hour sits in the Pi's
+// BadcamArchive until the owner asks for it. null = the files are on the server.
+enum ArchiveState {
+  ON_DEVICE // reported by the Pi, not uploaded
+  REQUESTED // the owner asked: upload at the next connection
+  PURGED // the Pi no longer has it
+}
+
 enum StitchStatus {
   PENDING
   QUEUED
@@ -69,6 +77,11 @@ model Event {
   notifiedAt         DateTime? // the "ready" mail went out; a re-stitch never sends again
   viewedAt           DateTime?
   deletedAt          DateTime? // tombstone: files gone, rows kept for /files/check
+  archiveState       ArchiveState?
+  archiveBytes       BigInt? // size of the hour on the device
+  archiveCameras     String?      @db.VarChar(120) // comma separated
+  archiveClips       Int?
+  uploadRequestedAt  DateTime? // when the owner asked; kept after the upload
   createdAt          DateTime     @default(now())
   clips              Clip[]
   segments           Segment[]
@@ -76,6 +89,7 @@ model Event {
   @@unique([deviceId, kind, key])
   @@index([deletedAt, startedAt])
   @@index([stitchStatus])
+  @@index([deviceId, archiveState])
 }
 
 model Clip {

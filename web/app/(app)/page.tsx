@@ -3,6 +3,8 @@ import { Badge } from "@kaperkunde/ui/badge"
 import { NavTabsList, NavTabsTrigger } from "@kaperkunde/ui/nav-tabs"
 import { PageColumn } from "@kaperkunde/ui/page"
 
+import { formatBytes } from "@/lib/storage/disk"
+import { archiveView } from "@/lib/archive"
 import { db } from "@/lib/db"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import {
@@ -20,6 +22,7 @@ const TABS = [
   { key: "sentry", label: "Sentry" },
   { key: "saved", label: "Saved" },
   { key: "starred", label: "Starred" },
+  { key: "device", label: "On device" },
 ] as const
 
 function filterFor(tab: string): Prisma.EventWhereInput {
@@ -30,6 +33,8 @@ function filterFor(tab: string): Prisma.EventWhereInput {
       return { kind: "SAVED" }
     case "starred":
       return { starred: true }
+    case "device":
+      return { archiveState: { in: ["ON_DEVICE", "REQUESTED"] } }
     default:
       return {}
   }
@@ -91,7 +96,8 @@ export default async function EventList({
           </h2>
           <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {list.map((e) => {
-              const status = STATUS_BADGE[e.stitchStatus]
+              const archive = archiveView(e.archiveState)
+              const status = archive ?? STATUS_BADGE[e.stitchStatus]
               return (
                 <li key={e.id}>
                   <Link
@@ -131,11 +137,19 @@ export default async function EventList({
                         ) : null}
                       </div>
                       <div className="text-sm text-muted-foreground">
-                        {[
-                          e.city,
-                          prettyReason(e.reason),
-                          formatDuration(e.durationSec),
-                        ]
+                        {(archive
+                          ? [
+                              e.archiveCameras?.replaceAll(",", ", "),
+                              e.archiveBytes !== null
+                                ? formatBytes(Number(e.archiveBytes))
+                                : null,
+                            ]
+                          : [
+                              e.city,
+                              prettyReason(e.reason),
+                              formatDuration(e.durationSec),
+                            ]
+                        )
                           .filter(Boolean)
                           .join(" · ") || "—"}
                       </div>
