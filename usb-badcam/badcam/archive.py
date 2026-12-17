@@ -91,6 +91,19 @@ def move_recent(mount: Path, min_age_s: float = 0, now: float | None = None) -> 
     return touched
 
 
+def count_recent(mount: Path) -> int:
+    """RecentClips clips that `move_recent` would archive (named like a clip, not junk)."""
+    src = Path(mount) / "TeslaCam" / "RecentClips"
+    n = 0
+    try:
+        for name in os.listdir(src):
+            if CLIP_RE.match(name) and (src / name).is_file() and (src / name).stat().st_size >= JUNK_BYTES:
+                n += 1
+    except OSError:
+        pass
+    return n
+
+
 # -- index -------------------------------------------------------------------------
 
 
@@ -171,12 +184,15 @@ def grab_thumbnail(clip: Path, ffmpeg: str | None = None, timeout_s: float = THU
 
 def make_thumbnails(
     db: State, found: dict[str, list[ArchivedClip]], stop: Callable[[], str | None] = lambda: None,
+    limit: int | None = None,
 ) -> int:
-    """One frame per hour that has none yet (front camera, a clip from the middle of the hour)."""
+    """One frame per hour that has none yet (front camera, a clip from the middle of the hour); at most `limit`."""
     if not shutil.which("ffmpeg"):
         return 0
     n = 0
     for row in db.archive_all():
+        if limit is not None and n >= limit:
+            break
         if row.thumb is not None or row.thumb_tried or row.hour not in found or stop():
             continue
         front = [c for c in found[row.hour] if c.camera == "front"]

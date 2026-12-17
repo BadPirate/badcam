@@ -34,6 +34,8 @@ class StorageCfg:
     fs: str = "exfat"
     upload_recent: bool = False
     archive_recent: bool = True  # keep RecentClips on the device (BadcamArchive/) and upload an hour only on request
+    archive_eject_after_min: float = 15  # one brief eject this long after arriving on the upload Wi-Fi to archive RecentClips; 0 = off
+    archive_eject_deadline_min: float = 40  # ... forced by now at the latest (the car keeps only ~60 min of RecentClips)
     archive_max_gb: float = 50  # oldest archived hours are deleted when the archive grows past this
     min_free_gb: float = 4
     settle_s: int = 120
@@ -197,6 +199,10 @@ def validate(cfg: Config) -> list[str]:
         p.append("storage.min_free_gb must be >= 0 and smaller than size_gb")
     if st.archive_max_gb < 0:
         p.append("storage.archive_max_gb must be >= 0")
+    if st.archive_eject_after_min < 0 or st.archive_eject_deadline_min < 0:
+        p.append("storage.archive_eject_after_min and archive_eject_deadline_min must be >= 0")
+    if 0 < st.archive_eject_deadline_min < st.archive_eject_after_min:
+        p.append("storage.archive_eject_deadline_min must be >= archive_eject_after_min")
     if st.fsck not in ("auto", "always", "never"):
         p.append("storage.fsck must be auto, always or never")
     if st.fsck_every_days < 0:
