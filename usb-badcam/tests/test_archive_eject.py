@@ -59,6 +59,19 @@ def test_waits_for_quiet_then_forced_at_deadline(env):
     assert archived(env, HOUR_A)
 
 
+def test_no_eject_after_driving_away(env):
+    recent(env, HOUR_A)
+    setup(env)
+    arrive(env)
+    env.p.idle_s = 5  # the car keeps writing
+    wait(env, 30)
+    env.p.ssid = None  # the car left before the deadline
+    wait(env, 11)
+    wait(env, 30)
+    assert ejects(env) == 0
+    assert not archived(env, HOUR_A)
+
+
 def test_min_interval_respected_only_until_deadline(env):
     recent(env, HOUR_A)
     setup(env)

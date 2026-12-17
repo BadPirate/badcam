@@ -506,6 +506,12 @@ class Daemon:
             return False
         if self.battery_low() or self.low_battery_shutdown_due(True):
             return False
+        # Only while the car is still parked on the upload network: never eject during a drive away.
+        if not self.wifi_was_up:
+            return False
+        ssid = self.p.current_ssid()
+        if not (ssid and ssid in self.cfg.upload_ssids()):
+            return False
         forced = elapsed >= st.archive_eject_deadline_min * 60
         if not forced:
             if now - self.last_eject < dl.min_interval_min * 60:
