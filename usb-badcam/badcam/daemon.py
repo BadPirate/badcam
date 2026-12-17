@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import statistics
 from collections import deque
 from pathlib import Path
@@ -28,6 +29,9 @@ UPS_ABSENT_V = 3.8
 UPS_DEBOUNCE_S = 5
 IDLE_POLL_S = 2  # standby: notice the host coming back within seconds
 BRIEF_MAX_S = 300
+ARRIVAL_GAP_S = 600  # losing the upload network and getting it back after this long is a new arrival
+LIVE_THUMBS_MAX = 3  # ffmpeg grabs per live cycle, so it stays short
+ARCHIVE_RETRY_S = 300
 STUCK_PING_RETRY_S = 60  # re-try telling the website about a changed usb_stuck flag
 STUCK_PING_REPEAT_S = 300  # while stuck, repeat the report so the website keeps seeing it
 LINK_OK_STATES = ("configured", "suspended")  # a suspended host is still a connected host
@@ -76,6 +80,12 @@ class Daemon:
         self.undeleted_since: float | None = None
         self.wifi_was_up = False
         self._last_wifi_poll = -1e12
+        self._wifi_polled = False
+        self._wifi_down_since: float | None = None
+        self._arrival_at: float | None = None  # upload-network arrival that still wants its archive eject
+        self._archive_done = True
+        self._archive_retry_at = 0.0
+        self._archive_moved: list[str] = []
         self.stopped = False
         self.last_summary = ""
         self.usb_state: str | None = None
@@ -425,6 +435,17 @@ class Daemon:
                 self.undeleted_since = None
                 self.detached_cycle(brief=True)
                 return
+            if self._archive_eject_due():
+                self.last_eject = now
+                self._archive_retry_at = now + ARCHIVE_RETRY_S
+                self.undeleted_since = None
+                self._archive_moved = []
+                self.detached_cycle(brief=True)
+                if self._archive_done:
+                    log.get().info("archive eject: done, %d hour(s) archived", len(self._archive_moved))
+                else:
+                    log.get().warning("archive eject: did not complete, will retry")
+                return
         self.p.sleep(POLL_S)
 
     def _wifi_arrived(self) -> bool:
@@ -436,6 +457,18 @@ class Daemon:
         ssid = self.p.current_ssid()
         up = bool(ssid and ssid in self.cfg.upload_ssids())
         arrived = up and not self.wifi_was_up
+        if not up:
+            if self._wifi_down_since is None:
+                # at startup "down" counts as long ago: a network that newly appears is an arrival
+                self._wifi_down_since = now if self._wifi_polled else -1e12
+        elif arrived:
+            # a daemon restart with the network already up is not an arrival for the archive eject
+            long_gap = self._wifi_down_since is not None and now - self._wifi_down_since >= ARRIVAL_GAP_S
+            if self._wifi_polled and (long_gap or self._arrival_at is None):
+                self._arrival_at = now
+                self._archive_done = False
+            self._wifi_down_since = None
+        self._wifi_polled = True
         self.wifi_was_up = up
         return arrived
 
@@ -458,6 +491,59 @@ class Daemon:
             return True  # max-wait override: the host never went quiet
         idle = self.p.image_idle_s()
         return idle is not None and idle >= dl.quiet_s
+
+    def _archive_eject_due(self) -> bool:
+        """One brief eject per arrival on the upload network, to move RecentClips into the archive before the
+        car's ~1 hour buffer overwrites them. Quiet-gated and min-interval-gated until the deadline."""
+        st, dl = self.cfg.storage, self.cfg.delete
+        if st.archive_eject_after_min <= 0 or self._archive_done or self._arrival_at is None:
+            return False
+        if not self._archive_enabled():
+            return False
+        now = self.p.now()
+        elapsed = now - self._arrival_at
+        if elapsed < st.archive_eject_after_min * 60 or now < self._archive_retry_at:
+            return False
+        if self.battery_low() or self.low_battery_shutdown_due(True):
+            return False
+        # Only while the car is still parked on the upload network: never eject during a drive away.
+        if not self.wifi_was_up:
+            return False
+        ssid = self.p.current_ssid()
+        if not (ssid and ssid in self.cfg.upload_ssids()):
+            return False
+        forced = elapsed >= st.archive_eject_deadline_min * 60
+        if not forced:
+            if now - self.last_eject < dl.min_interval_min * 60:
+                return False
+            idle = self.p.image_idle_s()
+            if idle is None or idle < dl.quiet_s:
+                return False
+        at = time.strftime("%H:%M", time.localtime(self._arrival_at))
+        n = self._recent_clip_count()
+        if n is None:
+            self._archive_retry_at = now + 60
+            return False
+        if n == 0:
+            log.get().info("archive eject: arrival at %s, nothing to keep", at)
+            self._archive_done = True
+            return False
+        log.get().info("archive eject: arrival at %s, %d clips to keep%s", at, n, " (deadline, host not quiet)" if forced else "")
+        return True
+
+    def _recent_clip_count(self) -> int | None:
+        """Read-only look at RecentClips (the live cycle mounts ro the same way while the gadget is up)."""
+        try:
+            mount = self.p.mount_ro()
+            try:
+                return archive.count_recent(mount)
+            finally:
+                self.p.unmount()
+        except Exception as exc:
+            log.get().warning("archive eject: cannot look at RecentClips: %s", exc)
+            if self.p.is_mounted():
+                self.p.unmount()
+            return None
 
     def _detached_and_next(self) -> None:
         reason = self.detached_cycle(brief=False)
@@ -506,6 +592,7 @@ class Daemon:
                 )
                 try:
                     stats = up.run(stable)
+                    self._archive_thumbs(mount)
                     self._archive_online(client, mount, up, writable=False)
                 except Interrupted as exc:
                     stats = up.stats
@@ -612,8 +699,7 @@ class Daemon:
                 events = scan(mount, self.cfg.storage.upload_recent)
                 stats.deleted += self._delete_known(events)
                 events = scan(mount, self.cfg.storage.upload_recent)
-                if not brief:
-                    stats.deleted += self._archive_local(mount, stop_check)
+                stats.deleted += self._archive_local(mount, stop_check, brief)
                 client = None if brief else self._wait_network(stop_check)
                 if client is not None:
                     up = Uploader(
@@ -693,9 +779,21 @@ class Daemon:
         st = self.cfg.storage
         return st.archive_recent and not st.upload_recent
 
-    def _archive_local(self, mount: Path, stop_check: Callable[[], str | None]) -> int:
-        """rw mount, car gone: move RecentClips into the archive, refresh the index, thumbnails, retention.
-        No settle delay here: the gadget is unbound, so nothing is being written to the image."""
+    def _archive_thumbs(self, mount: Path) -> None:
+        """Missing thumbnails wherever the image is mounted (ro included); a few per cycle."""
+        if not self._archive_enabled():
+            return
+        try:
+            found = archive.reconcile(self.db, mount)
+            made = archive.make_thumbnails(self.db, found, self._live_stop, limit=LIVE_THUMBS_MAX)
+            if made:
+                log.get().info("archive: %d thumbnail(s)", made)
+        except Exception as exc:
+            log.get().error("archive thumbnails failed: %s", exc)
+
+    def _archive_local(self, mount: Path, stop_check: Callable[[], str | None], brief: bool = False) -> int:
+        """rw mount, gadget unbound: move RecentClips into the archive, refresh the index, retention, and (full
+        cycle only: no ffmpeg in a brief eject) thumbnails. No settle delay: nothing writes to the image."""
         if not self._archive_enabled():
             return 0
         n = 0
@@ -703,11 +801,14 @@ class Daemon:
             n += archive.delete_uploaded(mount, self.db)
             moved = archive.move_recent(mount)
             found = archive.reconcile(self.db, mount)
+            self._archive_moved = moved
             if moved:
                 log.get().info("archive: moved RecentClips into %d hour(s): %s", len(moved), ", ".join(moved))
             gone = archive.enforce_cap(mount, self.db, int(self.cfg.storage.archive_max_gb * 1024**3))
             n += len(gone)
-            made = archive.make_thumbnails(self.db, {h: c for h, c in found.items() if h not in gone}, stop_check)
+            if self._arrival_at is not None and self.p.now() >= self._arrival_at:
+                self._archive_done = True  # this eject archived what there was
+            made = 0 if brief else archive.make_thumbnails(self.db, {h: c for h, c in found.items() if h not in gone}, stop_check)
             if made:
                 log.get().info("archive: %d thumbnail(s)", made)
         except Exception as exc:  # the archive must never stop the Sentry/Saved upload

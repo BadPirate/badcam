@@ -23,6 +23,8 @@ size_gb = 40             # 64 GB high-endurance card recommended
 fs = "exfat"             # exfat | vfat
 upload_recent = false    # true = upload every RecentClips file (slow over Wi-Fi); overrides archive_recent
 archive_recent = true    # keep the rolling dashcam in BadcamArchive/ on the image; the website can ask for an hour
+archive_eject_after_min = 15     # one brief eject this long after arriving on the upload Wi-Fi to archive RecentClips (0 = off)
+archive_eject_deadline_min = 40  # forced by now at the latest, even if the car keeps writing (its buffer is ~60 min)
 archive_max_gb = 50      # oldest archived hours are deleted when the archive grows past this
 min_free_gb = 4          # below this, detach and delete oldest SentryClips even if not uploaded
 fsck = "auto"            # auto: full fsck only if the dirty bit is set or fsck_every_days passed; always | never
