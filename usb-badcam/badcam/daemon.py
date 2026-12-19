@@ -31,6 +31,8 @@ IDLE_POLL_S = 2  # standby: notice the host coming back within seconds
 BRIEF_MAX_S = 300
 ARRIVAL_GAP_S = 600  # losing the upload network and getting it back after this long is a new arrival
 LIVE_THUMBS_MAX = 3  # ffmpeg grabs per live cycle, so it stays short
+CLEANUP_CHECK_S = 120  # usb mode: how often the drive usage is looked at (a brief read-only mount)
+STATUS_WRITE_S = 30  # usb mode: status meta is written at most this often
 ARCHIVE_RETRY_S = 300
 STUCK_PING_RETRY_S = 60  # re-try telling the website about a changed usb_stuck flag
 STUCK_PING_REPEAT_S = 300  # while stuck, repeat the report so the website keeps seeing it
@@ -55,6 +57,7 @@ class Daemon:
         last_cycle_log: Path | None = None,
     ) -> None:
         self.cfg = cfg
+        self.usb_mode = cfg.power.mode == "usb"
         self.p = platform
         self.power = power
         self.db = state
@@ -86,6 +89,11 @@ class Daemon:
         self._archive_done = True
         self._archive_retry_at = 0.0
         self._archive_moved: list[str] = []
+        self.last_cleanup = -1e12
+        self._used_pct: float | None = None
+        self._used_pct_at = -1e12
+        self._cleanup_wait_logged = False
+        self._status_written = -1e12
         self.stopped = False
         self.last_summary = ""
         self.usb_state: str | None = None
@@ -103,6 +111,11 @@ class Daemon:
         self._publish()
 
     def _publish(self, extra: dict | None = None) -> None:
+        if self.usb_mode:
+            now = self.p.now()
+            if now - self._status_written < STATUS_WRITE_S:
+                return
+            self._status_written = now
         info = {
             "version": __version__,
             "state": self.state,
@@ -129,10 +142,14 @@ class Daemon:
         body: dict = {
             "version": __version__,
             "state": self.state,
-            "car_power": self.power.car_power(),
+            "car_power": True if self.usb_mode else self.power.car_power(),
             "pending_files": self.pending_files,
             "usb_stuck": self.usb_stuck,
         }
+        if self.usb_mode:
+            if self.last_free is not None:
+                body["free_bytes"] = self.last_free
+            return body
         vin, vbat = getattr(self.power, "vin_v", lambda: None)(), self.power.battery_v()
         if vin is not None:
             body["vin_v"] = round(vin, 2)
@@ -288,6 +305,8 @@ class Daemon:
         iv = self.cfg.log.status_interval_min
         if iv and now - self.last_status >= iv * 60:
             self._status_line()
+        if self.usb_mode:
+            return  # no UPS input to follow
         vin = getattr(self.power, "vin_v", lambda: None)()
         if vin is None:
             return
@@ -344,7 +363,7 @@ class Daemon:
         usb.stuck_reset), and if the link is still down usb.stuck_after_s later, usb_stuck is reported."""
         st = self.p.udc_state()
         self._log_usb_link(st)
-        vin_ok = getattr(self.power, "car_vin_ok", lambda: None)()
+        vin_ok = True if self.usb_mode else getattr(self.power, "car_vin_ok", lambda: None)()  # usb: powered = running
         if st in LINK_OK_STATES or not vin_ok:
             self._clear_usb_episode("link up" if st in LINK_OK_STATES else "car power gone")
         elif self.state in (DETACHED_WORK, LIVE_UPLOAD) or not self.p.gadget_is_up():
@@ -393,6 +412,9 @@ class Daemon:
         """One iteration of the current state."""
         self._log_housekeeping()
         self._usb_watch()
+        if self.usb_mode:
+            self._step_usb()
+            return
         car = self.power.car_power()
         if not car and self.battery_critical():
             self.critical_shutdown()
@@ -447,6 +469,85 @@ class Daemon:
                     log.get().warning("archive eject: did not complete, will retry")
                 return
         self.p.sleep(POLL_S)
+
+    # -- usb mode: always bound, opportunistic work, cleanup blink only for space ----------
+    def _step_usb(self) -> None:
+        now = self.p.now()
+        arrived = self._wifi_arrived()
+        if self.cfg.live.enabled and now >= self.backoff_until:
+            if arrived or now - self.last_live >= self.cfg.live.interval_s:
+                if arrived:
+                    log.get().info("upload network connected: uploading now")
+                self.last_live = now
+                self.live_cycle()
+                return
+        if self._cleanup_due():
+            self._cleanup_blink()
+            return
+        self.p.sleep(POLL_S)
+
+    def _freeable_bytes(self) -> int:
+        """Uploaded Saved/Sentry files plus archive hours the server confirmed: all that a blink may unlink."""
+        extra = sum(r.bytes for r in self.db.archive_all() if r.uploaded) if self._archive_enabled() else 0
+        return self.undeleted_bytes + extra
+
+    def _drive_used_pct(self) -> float | None:
+        try:
+            self.p.mount_ro()
+            try:
+                total, free = self.p.total_bytes(), self.p.free_bytes()
+            finally:
+                self.p.unmount()
+        except Exception as exc:
+            log.get().warning("cleanup: cannot read drive usage: %s", exc)
+            if self.p.is_mounted():
+                self.p.unmount()
+            return None
+        if total <= 0:
+            return None
+        self.last_free = free
+        return 100.0 * (total - free) / total
+
+    def _cleanup_due(self) -> bool:
+        st, dl = self.cfg.storage, self.cfg.delete
+        if st.cleanup_at_pct <= 0:
+            return False
+        now = self.p.now()
+        if now - self.last_cleanup < st.cleanup_min_interval_min * 60:
+            return False
+        freeable = self._freeable_bytes()
+        if freeable <= 0:
+            self._cleanup_wait_logged = False
+            return False
+        if self._used_pct is None or now - self._used_pct_at >= CLEANUP_CHECK_S:
+            self._used_pct = self._drive_used_pct()
+            self._used_pct_at = now
+        pct = self._used_pct
+        if pct is None or pct < st.cleanup_at_pct:
+            self._cleanup_wait_logged = False
+            return False
+        if pct >= st.cleanup_force_pct:
+            log.get().info("cleanup blink: drive %.0f%% used >= %.0f%% (forced), %.1f MB uploaded to unlink",
+                           pct, st.cleanup_force_pct, freeable / 1e6)
+            return True
+        idle = self.p.image_idle_s()
+        if idle is None or idle < dl.quiet_s:
+            if not self._cleanup_wait_logged:
+                self._cleanup_wait_logged = True
+                log.get().info("cleanup: drive %.0f%% used >= %.0f%%, waiting for a quiet car (forced at %.0f%%)",
+                               pct, st.cleanup_at_pct, st.cleanup_force_pct)
+            return False
+        log.get().info("cleanup blink: drive %.0f%% used >= %.0f%%, car quiet %.0fs, %.1f MB uploaded to unlink",
+                       pct, st.cleanup_at_pct, idle, freeable / 1e6)
+        return True
+
+    def _cleanup_blink(self) -> None:
+        self.last_cleanup = self.p.now()
+        self._used_pct = None
+        self._cleanup_wait_logged = False
+        self.undeleted_since = None
+        self._archive_moved = []
+        self.detached_cycle(brief=True)
 
     def _wifi_arrived(self) -> bool:
         """True once when an upload network comes up (polled, so it reacts within ~10 s)."""
@@ -722,7 +823,8 @@ class Daemon:
                 elif not brief:
                     reason = stop_check() or "done"
                     log.get().info("no upload network; nothing uploaded")
-                stats.deleted += self._purge_low_space(mount)
+                if not self.usb_mode:  # usb mode only ever unlinks what the server already has
+                    stats.deleted += self._purge_low_space(mount)
                 remaining = scan(mount, self.cfg.storage.upload_recent)
                 self.pending_files = sum(len(e.upload_order()) for e in remaining)
                 self.undeleted_bytes = 0
@@ -785,7 +887,8 @@ class Daemon:
             return
         try:
             found = archive.reconcile(self.db, mount)
-            made = archive.make_thumbnails(self.db, found, self._live_stop, limit=LIVE_THUMBS_MAX)
+            made = archive.make_thumbnails(
+                self.db, found, self._live_stop, limit=LIVE_THUMBS_MAX, lowprio=self.usb_mode)
             if made:
                 log.get().info("archive: %d thumbnail(s)", made)
         except Exception as exc:

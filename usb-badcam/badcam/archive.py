@@ -155,7 +155,9 @@ def reconcile(db: State, mount: Path) -> dict[str, list[ArchivedClip]]:
 # -- thumbnail ---------------------------------------------------------------------
 
 
-def grab_thumbnail(clip: Path, ffmpeg: str | None = None, timeout_s: float = THUMB_TIMEOUT_S) -> bytes | None:
+def grab_thumbnail(
+    clip: Path, ffmpeg: str | None = None, timeout_s: float = THUMB_TIMEOUT_S, lowprio: bool = False,
+) -> bytes | None:
     """One JPEG (about 480 px wide) from `clip` with a fast seek, or None when ffmpeg is missing or fails."""
     ffmpeg = ffmpeg or shutil.which("ffmpeg")
     if not ffmpeg:
@@ -168,6 +170,13 @@ def grab_thumbnail(clip: Path, ffmpeg: str | None = None, timeout_s: float = THU
         "-ss", str(THUMB_SEEK_S), "-i", str(clip),
         "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2", "-q:v", "6", str(out),
     ]
+    if lowprio:  # the car's writes must always win on a single-core Pi
+        prefix: list[str] = []
+        if shutil.which("nice"):
+            prefix += ["nice", "-n", "19"]
+        if shutil.which("ionice"):
+            prefix += ["ionice", "-c3"]
+        cmd = prefix + cmd
     try:
         res = subprocess.run(cmd, capture_output=True, timeout=timeout_s)
         data = out.read_bytes() if res.returncode == 0 else b""
@@ -184,7 +193,7 @@ def grab_thumbnail(clip: Path, ffmpeg: str | None = None, timeout_s: float = THU
 
 def make_thumbnails(
     db: State, found: dict[str, list[ArchivedClip]], stop: Callable[[], str | None] = lambda: None,
-    limit: int | None = None,
+    limit: int | None = None, lowprio: bool = False,
 ) -> int:
     """One frame per hour that has none yet (front camera, a clip from the middle of the hour); at most `limit`."""
     if not shutil.which("ffmpeg"):
@@ -199,7 +208,7 @@ def make_thumbnails(
         if not front:
             db.archive_set_thumb(row.hour, None)
             continue
-        db.archive_set_thumb(row.hour, grab_thumbnail(front[len(front) // 2].path))
+        db.archive_set_thumb(row.hour, grab_thumbnail(front[len(front) // 2].path, lowprio=lowprio))
         n += 1
     return n
 

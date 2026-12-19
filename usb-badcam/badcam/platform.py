@@ -29,6 +29,7 @@ class Platform(Protocol):
     def fsck_stamp(self) -> None: ...
     def image_idle_s(self) -> float | None: ...
     def free_bytes(self) -> int: ...
+    def total_bytes(self) -> int: ...
     def wifi_block(self) -> None: ...
     def wifi_unblock(self) -> None: ...
     def current_ssid(self) -> str | None: ...
@@ -187,6 +188,10 @@ class LinuxPlatform:
         st = os.statvfs(self.cfg.storage.mount_point)
         return st.f_bavail * st.f_frsize
 
+    def total_bytes(self) -> int:
+        st = os.statvfs(self.cfg.storage.mount_point)
+        return st.f_blocks * st.f_frsize
+
     # -- misc ------------------------------------------------------------
     def wifi_block(self) -> None:
         self._run(["rfkill", "block", "wifi"], check=False)
@@ -313,6 +318,9 @@ class FakePlatform:
             if p.is_file():
                 used += p.stat().st_size
         return max(0, self.capacity - used)
+
+    def total_bytes(self) -> int:
+        return self.capacity
 
     def wifi_block(self) -> None:
         self._rec("wifi_block")

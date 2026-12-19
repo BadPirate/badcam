@@ -156,3 +156,21 @@ journalctl -b -1 -p warning                    # warnings and errors from every 
 ## Licence
 
 MIT, see `../LICENSE`; the gadget setup is adapted from teslausb (MIT), see `NOTICE`.
+
+
+## USB-only power mode (`[power] mode = "usb"`)
+
+For a Pi powered only by the car's USB port (no UPS, no battery). Set `mode = "usb"` in `/boot/firmware/badcam.toml` (the default is `"ups"`, which behaves as before).
+
+- The drive is bound from boot and stays bound. There is no detached cycle, standby, battery shutdown or stale-link rule: power simply vanishes when the car cuts USB.
+- Whenever the Pi is on an upload Wi-Fi it uploads Saved/Sentry events and the archive index/thumbnails from a read-only view (the live cycle). Thumbnails are made on the Pi with ffmpeg at `nice`/`ionice` idle, one per archived hour, at most 3 per cycle. Full RecentClips hours upload only when requested on the website.
+- The only eject is a short cleanup blink (unbind, rw mount, unlink what the server already has, rename RecentClips into `BadcamArchive/` if `archive_recent` is on, sync, unmount, rebind). It never deletes un-uploaded files.
+
+| key | default | meaning |
+|---|---|---|
+| `power.mode` | `"ups"` | `ups` or `usb` |
+| `storage.cleanup_at_pct` | `50` | blink when the drive is this % used and something uploaded can be freed; waits until the car has been write-quiet for `delete.quiet_s`. `0` = never |
+| `storage.cleanup_force_pct` | `90` | at or above this, blink even if the car is writing (about a minute of footage may be lost) |
+| `storage.cleanup_min_interval_min` | `30` | at most one blink per this many minutes |
+
+In usb mode `storage.archive_eject_*`, `live.reclaim_eject` and the `[power]`/`[ups]` battery keys are not used. `install.sh` also installs `/etc/sysctl.d/99-badcam.conf` (small dirty-page limits), and the state database uses SQLite WAL mode.
