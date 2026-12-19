@@ -125,6 +125,10 @@ say "journald: persistent, 32 MB cap (boot failures stay diagnosable)"
 mkdir -p /etc/systemd/journald.conf.d
 install -m 0644 "$HERE/system/journald-badcam.conf" /etc/systemd/journald.conf.d/badcam.conf
 
+say "sysctl: small dirty-page limits (power can vanish with the car)"
+install -m 0644 "$HERE/system/sysctl-badcam.conf" /etc/sysctl.d/99-badcam.conf
+sysctl -p /etc/sysctl.d/99-badcam.conf > /dev/null 2>&1 || echo "    could not apply the sysctl file now; it applies at the next boot" >&2
+
 say "cam image $IMAGE (${SIZE_GB} GB, $FS)"
 mkdir -p "$(dirname "$IMAGE")" "$CAMDIR"
 if [ "$IMAGE" != "$CAMDIR/cam.img" ]; then

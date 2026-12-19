@@ -40,7 +40,7 @@ def cmd_check_config(args: argparse.Namespace) -> int:
     if problems:
         return 1
     print(f"config OK: {len(cfg.wifi)} wifi network(s), server {cfg.server.url}, "
-          f"idle mode {cfg.power.on_battery_idle}, standby wifi {cfg.power.standby_wifi}")
+          f"power mode {cfg.power.mode}, idle mode {cfg.power.on_battery_idle}, standby wifi {cfg.power.standby_wifi}")
     return 0
 
 

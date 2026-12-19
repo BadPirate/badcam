@@ -38,6 +38,9 @@ class StorageCfg:
     archive_eject_deadline_min: float = 40  # ... forced by now at the latest (the car keeps only ~60 min of RecentClips)
     archive_max_gb: float = 50  # oldest archived hours are deleted when the archive grows past this
     min_free_gb: float = 4
+    cleanup_at_pct: float = 50  # usb mode: blink to unlink uploaded files when the drive is this % used (waits for a quiet car); 0 = off
+    cleanup_force_pct: float = 90  # usb mode: at or above this, blink even if the car is writing
+    cleanup_min_interval_min: float = 30  # usb mode: at most one cleanup blink per this many minutes
     settle_s: int = 120
     fsck: str = "auto"  # auto | always | never
     fsck_every_days: float = 30
@@ -47,6 +50,7 @@ class StorageCfg:
 
 @dataclass
 class PowerCfg:
+    mode: str = "ups"  # ups = today's behaviour (UPS HAT, battery, eject cycles); usb = car-USB power only, drive always bound
     source: str = "auto"
     debounce_s: int = 20
     on_battery_idle: str = "standby"
@@ -203,6 +207,12 @@ def validate(cfg: Config) -> list[str]:
         p.append("storage.archive_eject_after_min and archive_eject_deadline_min must be >= 0")
     if 0 < st.archive_eject_deadline_min < st.archive_eject_after_min:
         p.append("storage.archive_eject_deadline_min must be >= archive_eject_after_min")
+    if st.cleanup_at_pct != 0 and not 1 <= st.cleanup_at_pct <= 100:
+        p.append("storage.cleanup_at_pct must be 0 (off) or between 1 and 100")
+    if st.cleanup_force_pct < max(st.cleanup_at_pct, 1) or st.cleanup_force_pct > 100:
+        p.append("storage.cleanup_force_pct must be between cleanup_at_pct and 100")
+    if st.cleanup_min_interval_min < 0:
+        p.append("storage.cleanup_min_interval_min must be >= 0")
     if st.fsck not in ("auto", "always", "never"):
         p.append("storage.fsck must be auto, always or never")
     if st.fsck_every_days < 0:
@@ -210,6 +220,8 @@ def validate(cfg: Config) -> list[str]:
     if st.settle_s < 0:
         p.append("storage.settle_s must be >= 0")
     pw = cfg.power
+    if pw.mode not in ("ups", "usb"):
+        p.append("power.mode must be ups or usb")
     if pw.source not in ("auto", "ups", "udc"):
         p.append("power.source must be auto, ups or udc")
     if pw.on_battery_idle not in ("standby", "poweroff"):
